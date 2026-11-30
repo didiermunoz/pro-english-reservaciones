@@ -100,6 +100,17 @@ const writeLimiter = rateLimit({
 })
 app.use('/api', apiLimiter, writeLimiter)
 
+// Vigencia del contrato: no se puede reservar una clase con fecha posterior a la fecha de fin.
+const formatLongDate = (dateKey) => new Date(`${dateKey}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })
+function requireContractValidFor(contract, dateKey) {
+  if (contract?.endDate && dateKey > contract.endDate) {
+    const expired = contract.isExpired
+    throw Object.assign(new Error(expired
+      ? `Tu contrato venció el ${formatLongDate(contract.endDate)}. Pasa a recepción para renovarlo.`
+      : `Tu contrato vence el ${formatLongDate(contract.endDate)}; no puedes reservar clases después de esa fecha. Pasa a recepción para renovarlo.`), { status: 403, code: 'CONTRACT_EXPIRED' })
+  }
+}
+
 async function getBookableDateKey() {
   const [rows] = await pool.query("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL IF(DAYOFWEEK(CURDATE()) = 7, 2, 1) DAY), '%Y-%m-%d') AS bookable")
   return rows[0].bookable
@@ -413,7 +424,8 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
     if (!students[0]) throw Object.assign(new Error('Estudiante no encontrado.'), { status: 404 })
     const rosettaPlan = students[0].rosetta_plan
     const [contracts] = await connection.query(
-      'SELECT horas_semanales, modalidad FROM contratos WHERE estudiante_id = ? AND activo = TRUE ORDER BY id DESC LIMIT 1',
+      `SELECT horas_semanales, modalidad, DATE_FORMAT(fecha_fin, '%Y-%m-%d') AS endDate, fecha_fin < CURDATE() AS isExpired
+       FROM contratos WHERE estudiante_id = ? AND activo = TRUE ORDER BY id DESC LIMIT 1`,
       [req.auth.userId],
     )
     const student = contracts[0]
@@ -433,6 +445,7 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
         throw Object.assign(new Error('La hora seleccionada está fuera del horario de clases de ese día.'), { status: 400 })
       }
       if (dateKey !== bookableDateKey) throw Object.assign(new Error('Solo puedes reservar para el siguiente día de clases.'), { status: 400 })
+      requireContractValidFor(student, dateKey)
       if (!isRosetta || rosettaCountsWeekly(rosettaPlan)) {
         const [countRows] = await connection.query(
           `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ('Confirmada', 'Completada')
@@ -492,11 +505,13 @@ app.patch('/api/reservations/:id', authenticate, requireStudentReady, asyncRoute
     const [students] = await connection.query('SELECT id, rosetta_plan FROM estudiantes WHERE id = ? FOR UPDATE', [req.auth.userId])
     if (!students[0]) throw Object.assign(new Error('Estudiante no encontrado.'), { status: 404 })
     const [contracts] = await connection.query(
-      'SELECT horas_semanales FROM contratos WHERE estudiante_id = ? AND activo = TRUE ORDER BY id DESC LIMIT 1',
+      `SELECT horas_semanales, DATE_FORMAT(fecha_fin, '%Y-%m-%d') AS endDate, fecha_fin < CURDATE() AS isExpired
+       FROM contratos WHERE estudiante_id = ? AND activo = TRUE ORDER BY id DESC LIMIT 1`,
       [req.auth.userId],
     )
     const student = contracts[0]
     if (!student?.horas_semanales) throw Object.assign(new Error('No hay un contrato activo con horas disponibles.'), { status: 409 })
+    requireContractValidFor(student, dateKey)
     // Solo se pueden mover clases normales; Rosetta se cancela y se vuelve a reservar.
     const [current] = await connection.query("SELECT id FROM reservas WHERE id = ? AND estudiante_id = ? AND estado = 'Confirmada' AND tipo = 'Clase'", [req.params.id, req.auth.userId])
     if (!current[0]) throw Object.assign(new Error('Reserva no encontrada.'), { status: 404 })
@@ -1102,7 +1117,8 @@ app.use((error, req, res, _next) => {
     })
   }
   const message = status < 500 ? error.message : 'Error interno del servidor.'
-  return sendError(res, status, message, status === 500 ? 'INTERNAL_ERROR' : undefined)
+  const code = status >= 500 ? 'INTERNAL_ERROR' : typeof error.code === 'string' && !error.code.startsWith('ER_') ? error.code : undefined
+  return sendError(res, status, message, code)
 })
 
 app.listen(port)

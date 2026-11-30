@@ -5,7 +5,7 @@ import ScheduleSection from '../Components/ScheduleSection'
 import SelectionActionBar from '../Components/SelectionActionBar'
 import StudentNavbar from '../Components/StudentNavbar'
 import WeekProgress from '../Components/WeekProgress'
-import { formatDate, formatHour, getMonday, getSelectableDates, toDateKey, weekDayNames } from '../Services/scheduleUtils'
+import { formatDate, formatHour, getContractExpiry, getMonday, getSelectableDates, toDateKey, weekDayNames } from '../Services/scheduleUtils'
 import { api } from '../Services/api'
 import { useStudent } from '../Services/useStudent'
 import './HomePage.css'
@@ -51,6 +51,12 @@ export default function HomePage({ onNavigate }) {
     label: formatDate(date),
     key: toDateKey(date),
   })), [])
+
+  // Vigencia del contrato: no se puede reservar una clase con fecha posterior a la fecha de fin.
+  const contractEnd = currentStudent?.contract?.endDate || null
+  const contractExpiry = getContractExpiry(contractEnd)
+  const contractBlocksBooking = Boolean(contractEnd) && selectableDates.every((date) => date.key > contractEnd)
+  const contractEndLabel = contractEnd ? new Date(`${contractEnd}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
 
   // Slots
   const slotsByDate = useMemo(() => selectableDates.reduce((slots, { date, key }) => {
@@ -110,7 +116,7 @@ export default function HomePage({ onNavigate }) {
   const availabilityBySlot = useMemo(() => new Map(availability.map((item) => [`${item.dateKey}-${item.hour}`, item])), [availability])
 
   const toggleSlot = (slot) => {
-    if (!slot || confirmed || scheduledSlotIds.has(`${slot.dateKey}-${slot.hour}`)) return
+    if (!slot || confirmed || contractBlocksBooking || scheduledSlotIds.has(`${slot.dateKey}-${slot.hour}`)) return
     if (selectedSlots.some((currentSlot) => currentSlot.id === slot.id)) {
       setSelectedSlots((currentSlots) => currentSlots.filter((currentSlot) => currentSlot.id !== slot.id))
       return
@@ -131,7 +137,7 @@ export default function HomePage({ onNavigate }) {
   }
 
   const getSlotStatus = (slot) => {
-    if (!slot || availabilityError || !availability.length) return 'unavailable'
+    if (!slot || availabilityError || !availability.length || contractBlocksBooking) return 'unavailable'
     const slotAvailability = availabilityBySlot.get(`${slot.dateKey}-${slot.hour}`)
     if (!slotAvailability) return 'unavailable'
     if (scheduledSlotIds.has(`${slot.dateKey}-${slot.hour}`) || slotAvailability.reservedByStudent) return 'booked'
@@ -163,6 +169,8 @@ export default function HomePage({ onNavigate }) {
       {availabilityError && <p className="schedule-closed" role="alert">{availabilityError}</p>}
       {notice && <p className="profile-alert" role="status">{notice}</p>}
       {!currentStudent.contract && <p className="schedule-closed" role="status">No tienes un contrato activo asociado a tu cuenta.</p>}
+      {contractBlocksBooking && <p className="contract-expiry-warning is-blocked" role="alert">{contractExpiry?.status === 'expired' ? `Tu contrato venció el ${contractEndLabel}.` : `Tu contrato vence el ${contractEndLabel}, antes de la próxima fecha de clases.`} Ya no puedes reservar; pasa a recepción para renovarlo.</p>}
+      {!contractBlocksBooking && contractExpiry?.status === 'soon' && <p className="contract-expiry-warning" role="status">{contractExpiry.days === 0 ? 'Tu contrato vence hoy.' : `Tu contrato vence en ${contractExpiry.days} ${contractExpiry.days === 1 ? 'día' : 'días'} (${contractEndLabel}).`} Pasa a recepción para renovarlo y seguir reservando.</p>}
       <ScheduleSection bookingType={bookingType} confirmed={confirmed} formatHour={formatHour} getSlotStatus={getSlotStatus} getSlotType={getSlotType} hasRosetta={hasRosetta} onBookingTypeChange={setBookingType} onSlotToggle={toggleSlot} rosettaPlan={rosettaPlan} rosettaRemaining={rosettaRemaining} scheduleHours={scheduleHours} selectableDates={selectableDates} slotsByDate={slotsByDate} />
       <WeekProgress completedClasses={completedClasses} weekDates={weekDates} />
     </main> 

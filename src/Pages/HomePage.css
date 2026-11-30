@@ -2423,3 +2423,27 @@ a {
   .booking-type-toggle { display: flex; width: 100%; }
   .booking-type-toggle button { flex: 1; min-width: 0; }
 }
+/* Aviso de contrato por vencer */
+.contract-expiry-warning {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border: 1px solid #fcd34d;
+  border-left: 5px solid #f59e0b;
+  border-radius: 10px;
+  color: #92400e;
+  background: #fffbeb;
+  font-weight: 600;
+}
+.contract-expiry-warning.is-blocked {
+  border-color: #fca5a5;
+  border-left-color: #dc2626;
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+/* En celular el encabezado es morado: el texto de Rosetta va en blanco para que se lea */
+@media (max-width: 700px) {
+  .contract-hero .rosetta-remaining {
+    color: rgba(255, 255, 255, .92);
+  }
+}

@@ -29,7 +29,7 @@ npm run dev
 La API usa `http://localhost:3000` por defecto; la app estará en la URL que Vite muestre (normalmente `http://localhost:5173`). Si el puerto 3000 está ocupado, establece `PORT` para la API y actualiza `VITE_API_URL` en `.env`.
 En producción, si la API está detrás de un proxy, configura `TRUST_PROXY=1` en `.env`.
 
-Comprueba `GET /api/health` para verificar que MySQL está conectado. `npm run build` valida el frontend y `npm run lint` ejecuta Oxlint.
+Comprueba `GET /api/health` para verificar que MySQL está conectado. Si algo no conecta, ejecuta `npm run diagnostico` (o `npm run diagnostico -- 8982` para revisar también una matrícula): revisa el `.env`, la conexión a MySQL, las migraciones y la API, y dice qué corregir sin mostrar contraseñas. `npm run build` valida el frontend y `npm run lint` ejecuta Oxlint.
 
 Para habilitar las asignaciones diarias de salones, aplica una vez `npm run db:migrate:daily-rooms` después de configurar `.env`. El módulo queda disponible en `/recepcion/asignacion-diaria` y la vista para monitor en `/recepcion/pantalla-tv`.
 

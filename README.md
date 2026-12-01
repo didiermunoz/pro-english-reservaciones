@@ -48,6 +48,11 @@ Sin el modo demo, inicia sesión en Recepción y registra al menos un salón par
 
 El login solicita tipo de cuenta, identificador y contraseña. El servidor compara bcrypt y emite JWT con rol. Una contraseña temporal obliga a completar `/actualizar-password`; las rutas de estudiante y recepción están protegidas por rol. Para crear estudiantes desde Recepción, el sistema genera una contraseña temporal y solo la presenta una vez.
 
+## Actualizar la base de datos
+`database/actualizar-base.sql` aplica todas las migraciones que falten (Rosetta, asignación por hora, tipo de clase, días cerrados y salones ocultos). Se puede ejecutar las veces que sea en MySQL Workbench con root: lo que ya existe no se toca. Al iniciar, la API avisa en la terminal (y `GET /api/health` responde 503 con la lista) si a la base le falta algo.
+## Días cerrados
+En **Recepción → Días cerrados** se marca un día como *Cerrado todo el día* (festivo) o *Cierra más temprano* (con la hora a la que terminan las clases). Ese día los alumnos no pueden reservar (o solo hasta esa hora), la asignación de salones solo ofrece las horas abiertas y la pantalla TV avisa que la academia está cerrada. Si ya había reservas en ese horario, recepción debe confirmar y se cancelan.
+Al eliminar un salón que tiene historial de reservas, el salón se oculta (deja de aparecer y de recibir alumnos) y el historial se conserva.
 ## Rosetta
 Rosetta es una clase especial que el alumno reserva por su cuenta desde la agenda (botón **Clase / Rosetta**). Aplica una vez `database/migration-rosetta.sql` con un usuario administrador de MySQL.
 - **Ilimitado** (matrícula menor a 8882): Rosetta sin límite propio; cada hora se descuenta de sus horas semanales.

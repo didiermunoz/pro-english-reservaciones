@@ -29,6 +29,7 @@ export default function HomePage({ onNavigate }) {
   const [confirmed, setConfirmed] = useState(false)
   const [availability, setAvailability] = useState([])
   const [availabilityError, setAvailabilityError] = useState('')
+  const [closures, setClosures] = useState([])
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
   const [bookingType, setBookingType] = useState('Clase')
@@ -74,6 +75,7 @@ export default function HomePage({ onNavigate }) {
         if (!active) return
         const slots = payload.slots || []
         setAvailability(slots)
+        setClosures(payload.closures || [])
         setAvailabilityError('')
         setSelectedSlots((current) => current.filter((selected) => slots.some((slot) => slot.dateKey === selected.dateKey && slot.hour === selected.hour && (selected.type === 'Rosetta' ? slot.rosettaAvailable : slot.available) && !slot.reservedByStudent)))
       })
@@ -169,6 +171,12 @@ export default function HomePage({ onNavigate }) {
       {availabilityError && <p className="schedule-closed" role="alert">{availabilityError}</p>}
       {notice && <p className="profile-alert" role="status">{notice}</p>}
       {!currentStudent.contract && <p className="schedule-closed" role="status">No tienes un contrato activo asociado a tu cuenta.</p>}
+      {closures.filter((closure) => selectableDates.some((date) => date.key === closure.dateKey)).map((closure) => {
+        const day = new Date(`${closure.dateKey}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
+        return <p className="contract-expiry-warning is-blocked" role="status" key={closure.dateKey}>{closure.type === 'Cerrado'
+          ? `La academia estará cerrada el ${day}${closure.reason ? ` (${closure.reason})` : ''}. Ese día no hay clases.`
+          : `El ${day} la academia cierra a las ${String(closure.closeHour).padStart(2, '0')}:00${closure.reason ? ` (${closure.reason})` : ''}. Solo puedes reservar antes de esa hora.`}</p>
+      })}
       {contractBlocksBooking && <p className="contract-expiry-warning is-blocked" role="alert">{contractExpiry?.status === 'expired' ? `Tu contrato venció el ${contractEndLabel}.` : `Tu contrato vence el ${contractEndLabel}, antes de la próxima fecha de clases.`} Ya no puedes reservar; pasa a recepción para renovarlo.</p>}
       {!contractBlocksBooking && contractExpiry?.status === 'soon' && <p className="contract-expiry-warning" role="status">{contractExpiry.days === 0 ? 'Tu contrato vence hoy.' : `Tu contrato vence en ${contractExpiry.days} ${contractExpiry.days === 1 ? 'día' : 'días'} (${contractEndLabel}).`} Pasa a recepción para renovarlo y seguir reservando.</p>}
       <ScheduleSection bookingType={bookingType} confirmed={confirmed} formatHour={formatHour} getSlotStatus={getSlotStatus} getSlotType={getSlotType} hasRosetta={hasRosetta} onBookingTypeChange={setBookingType} onSlotToggle={toggleSlot} rosettaPlan={rosettaPlan} rosettaRemaining={rosettaRemaining} scheduleHours={scheduleHours} selectableDates={selectableDates} slotsByDate={slotsByDate} />

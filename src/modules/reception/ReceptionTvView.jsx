@@ -137,7 +137,7 @@ export default function ReceptionTvView({ onTokenIssued }) {
       <header className="tvs-header">
         <div className="tvs-title">
           <span className="tvs-eyebrow">PRO ENGLISH ACADEMY · ¿A QUÉ SALÓN VOY?</span>
-          <h1>{summary.hour ? <>Clase de las <strong>{formatHour(summary.hour)}</strong></> : 'Sin clases'}</h1>
+          <h1>{summary.hour ? <>Clase de las <strong>{formatHour(summary.hour)}</strong></> : summary.closure ? 'Academia cerrada' : 'Sin clases'}</h1>
           <p>{displayDate(date)}{summary.hour && !summary.isCurrentHour && date === getTodayKey() && !selectedHour ? ' · Próxima clase' : ''}</p>
         </div>
         <LiveClock />
@@ -157,8 +157,8 @@ export default function ReceptionTvView({ onTokenIssued }) {
       {error && <p className="tvs-error" role="alert">{error}</p>}
       {rooms.length === 0 ? (
         <section className="tvs-empty">
-          <strong>{summary.hour ? `Aún no hay salones asignados para las ${formatHour(summary.hour)}` : 'No hay clases este día'}</strong>
-          <span>Si tienes clase, pregunta en recepción.</span>
+          <strong>{summary.closure?.type === 'Cerrado' || (summary.closure && !summary.hour) ? 'Hoy la academia está cerrada' : summary.hour ? `Aún no hay salones asignados para las ${formatHour(summary.hour)}` : 'No hay clases este día'}</strong>
+          <span>{summary.closure?.reason || 'Si tienes clase, pregunta en recepción.'}</span>
         </section>
       ) : (
         <div ref={gridRef} className={`tvs-grid density-${densityFor(rooms.length)}`} style={{ '--tvs-columns': columnsFor(rooms.length) }}>

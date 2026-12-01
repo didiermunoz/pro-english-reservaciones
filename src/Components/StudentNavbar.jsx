@@ -2,42 +2,26 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import StudentBrand from './StudentBrand'
 import { useStudent } from '../Services/useStudent'
 
-const navigationItems = [['Inicio / Agenda', '/home'], ['Mi perfil', '/perfil']]
+const navigationItems = [['Inicio / Agenda', '/home'], ['Mi cuenta', '/perfil']]
 
-export default function StudentNavbar({ onNavigate, showLogout = true }) {
+export default function StudentNavbar({ showLogout = true }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const { currentStudent, logout } = useStudent()
   const isProfile = pathname === '/perfil'
-
-  const handleGoToProfile = () => {
-    if (onNavigate) {
-      onNavigate('profile')
-      return
-    }
-
-    navigate('/perfil')
-  }
 
   return (
     <header className="student-navbar">
       <StudentBrand />
       <h1 className="mobile-page-title">{isProfile ? 'Mi cuenta' : 'Agenda'}</h1>
       <nav className="student-nav" aria-label="Navegación principal">
-        {navigationItems.map(([label, href]) => <Link className={window.location.pathname === href ? 'active' : ''} to={href} key={href}>{label}</Link>)}
+        {navigationItems.map(([label, href]) => <Link className={pathname === href ? 'active' : ''} aria-current={pathname === href ? 'page' : undefined} to={href} key={href}>{label}</Link>)}
       </nav>
       <div className="student-account">
         <Link className="student-avatar-link" to="/perfil" aria-label="Ir a Mi cuenta">
           <span className="student-avatar" aria-hidden="true">{currentStudent?.name?.split(/\s+/).map((part) => part[0]).join('').slice(0, 2)}</span>
         </Link>
         <div className="student-identity"><strong>{currentStudent?.name}</strong><span>Matrícula: {currentStudent?.matricula}</span></div>
-        <button
-          className="account-button"
-          type="button"
-          onClick={handleGoToProfile}
-        >
-          Mi cuenta
-        </button>
         {showLogout && <button className="logout-button" type="button" onClick={() => { logout(); navigate('/login', { replace: true }) }}>Cerrar Sesión</button>}
       </div>
       <nav className="student-tabbar" aria-label="Navegación inferior">

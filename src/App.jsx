@@ -18,6 +18,7 @@ function NotFoundPage() {
       <Link to="/login">Volver al login</Link>
     </div>
   )
+  
 }
 
 function ProtectedRoute({ children, role, allowPasswordChange = false }) {

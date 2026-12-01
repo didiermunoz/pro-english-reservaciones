@@ -111,6 +111,28 @@ function requireContractValidFor(contract, dateKey) {
   }
 }
 
+// === Días cerrados (festivos o cierre temprano), definidos por recepción ===
+const CLOSURE_TYPES = ['Cerrado', 'Cierre temprano']
+async function getClosure(dateKey, db = pool) {
+  const [rows] = await db.query('SELECT tipo AS type, hora_cierre AS closeHour, motivo AS reason FROM dias_cerrados WHERE fecha = ?', [dateKey])
+  return rows[0] ? { dateKey, type: rows[0].type, closeHour: rows[0].closeHour === null ? null : Number(rows[0].closeHour), reason: rows[0].reason || '' } : null
+}
+// Horario real de un día: el normal (L-V 7-21, S 8-15, domingo cerrado) recortado por un día cerrado o cierre temprano.
+async function getOpenHours(dateKey, db = pool) {
+  const base = getClassHours(dateKey)
+  if (!base) return { hours: null, closure: null }
+  const closure = await getClosure(dateKey, db)
+  if (!closure) return { hours: base, closure: null }
+  if (closure.type === 'Cerrado') return { hours: null, closure }
+  const endHour = Math.min(base.endHour, closure.closeHour)
+  return { hours: endHour > base.startHour ? { startHour: base.startHour, endHour } : null, closure }
+}
+function closureMessage(dateKey, closure) {
+  const day = formatLongDate(dateKey)
+  if (closure?.type === 'Cerrado') return `La academia estará cerrada el ${day}${closure.reason ? ` (${closure.reason})` : ''}. No hay clases ese día.`
+  if (closure?.type === 'Cierre temprano') return `El ${day} la academia cierra a las ${String(closure.closeHour).padStart(2, '0')}:00${closure.reason ? ` (${closure.reason})` : ''}.`
+  return 'La hora seleccionada está fuera del horario de clases de ese día.'
+}
 async function getBookableDateKey() {
   const [rows] = await pool.query("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL IF(DAYOFWEEK(CURDATE()) = 7, 2, 1) DAY), '%Y-%m-%d') AS bookable")
   return rows[0].bookable
@@ -262,7 +284,7 @@ async function ensureDemoSetup(studentId) {
       )
     }
 
-    const [rooms] = await connection.query('SELECT id FROM salones LIMIT 1')
+    const [rooms] = await connection.query('SELECT id FROM salones WHERE activo = TRUE LIMIT 1')
     if (!rooms[0]) {
       await connection.query(
         'INSERT INTO salones (nombre_salon, profesor_manana, profesor_tarde, capacidad_maxima) VALUES (?, ?, ?, ?)',
@@ -280,8 +302,21 @@ async function ensureDemoSetup(studentId) {
   }
 }
 
+// Verifica que la base de datos tenga todas las migraciones. Si falta algo, lo dice claro en la terminal y en /api/health.
+const REQUIRED_SCHEMA = [
+  ['estudiantes', 'rosetta_plan'], ['salones', 'es_rosetta'], ['salones', 'activo'], ['reservas', 'tipo'],
+  ['bloques_diarios_salon', 'tipo_clase'], ['alumnos_bloque_diario', 'bloque_id'], ['dias_cerrados', 'fecha'],
+]
+async function getMissingSchema() {
+  const [rows] = await pool.query('SELECT table_name AS tableName, column_name AS columnName FROM information_schema.columns WHERE table_schema = DATABASE()')
+  const existing = new Set(rows.map((row) => `${row.tableName}.${row.columnName}`))
+  return REQUIRED_SCHEMA.map(([table, column]) => `${table}.${column}`).filter((key) => !existing.has(key))
+}
+
 app.get('/api/health', asyncRoute(async (_req, res) => {
   await pool.query('SELECT 1')
+  const missingSchema = await getMissingSchema()
+  if (missingSchema.length) return res.status(503).json({ status: 'error', database: 'connected', message: 'Falta actualizar la base de datos: ejecuta database/actualizar-base.sql en MySQL Workbench.', missing: missingSchema })
   if (process.env.NODE_ENV === 'production') return res.json({ status: 'ok', database: 'connected' })
   const counts = {}
   for (const table of ['estudiantes', 'recepcion', 'contratos', 'salones', 'reservas']) {
@@ -380,7 +415,8 @@ app.get('/api/student/availability', authenticate, requireStudentReady, asyncRou
   if (!dates.length) return sendError(res, 400, 'Selecciona fechas válidas.', 'INVALID_DATES')
   const placeholders = dates.map(() => '?').join(', ')
   // Cupos separados: salones de clase y salón(es) de Rosetta.
-  const [roomRows] = await pool.query('SELECT es_rosetta AS isRosetta, COALESCE(SUM(capacidad_maxima), 0) AS capacity FROM salones GROUP BY es_rosetta')
+  const [roomRows] = await pool.query('SELECT es_rosetta AS isRosetta, COALESCE(SUM(capacidad_maxima), 0) AS capacity FROM salones WHERE activo = TRUE GROUP BY es_rosetta')
+  const openHoursByDate = new Map(await Promise.all(dates.map(async (dateKey) => [dateKey, await getOpenHours(dateKey)])))
   const capacity = Number(roomRows.find((row) => !row.isRosetta)?.capacity || 0)
   const rosettaCapacity = Number(roomRows.find((row) => row.isRosetta)?.capacity || 0)
   const [reservationRows] = await pool.query(
@@ -392,7 +428,7 @@ app.get('/api/student/availability', authenticate, requireStudentReady, asyncRou
   )
   const occupied = new Map(reservationRows.map((row) => [`${row.dateKey}-${row.hour}-${row.type}`, row]))
   const slots = dates.flatMap((dateKey) => {
-    const hours = getClassHours(dateKey)
+    const { hours } = openHoursByDate.get(dateKey)
     if (!hours) return []
     const { startHour, endHour } = hours
     return Array.from({ length: endHour - startHour }, (_, index) => {
@@ -410,7 +446,8 @@ app.get('/api/student/availability', authenticate, requireStudentReady, asyncRou
       }
     })
   })
-  res.json({ slots })
+  const closures = [...openHoursByDate.values()].map((item) => item.closure).filter(Boolean)
+  res.json({ slots, closures })
 }))
 
 app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(async (req, res) => {
@@ -440,9 +477,9 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
       if (isRosetta && !['ilimitado', 'paquete'].includes(rosettaPlan)) throw Object.assign(new Error('No tienes Rosetta en tu contrato. Pregunta en recepción.'), { status: 403 })
       const dateKey = String(slot.dateKey || slot.id || '').slice(0, 10)
       const startHour = Number(slot.hour)
-      const classHours = getClassHours(dateKey)
+      const { hours: classHours, closure } = /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? await getOpenHours(dateKey, connection) : { hours: null, closure: null }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !Number.isInteger(startHour) || !classHours || startHour < classHours.startHour || startHour >= classHours.endHour) {
-        throw Object.assign(new Error('La hora seleccionada está fuera del horario de clases de ese día.'), { status: 400 })
+        throw Object.assign(new Error(closureMessage(dateKey, closure)), { status: 400, code: closure ? 'ACADEMY_CLOSED' : 'INVALID_SLOT' })
       }
       if (dateKey !== bookableDateKey) throw Object.assign(new Error('Solo puedes reservar para el siguiente día de clases.'), { status: 400 })
       requireContractValidFor(student, dateKey)
@@ -472,7 +509,7 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
       const [rooms] = await connection.query(
         `SELECT s.id FROM salones s LEFT JOIN reservas r ON r.salon_id = s.id AND r.fecha = ?
          AND r.estado = 'Confirmada' AND r.hora_inicio < ? AND r.hora_fin > ?
-         WHERE s.es_rosetta = ?
+         WHERE s.es_rosetta = ? AND s.activo = TRUE
          GROUP BY s.id, s.capacidad_maxima HAVING COUNT(r.id) < s.capacidad_maxima ORDER BY s.id LIMIT 1`,
         [dateKey, end, start, isRosetta],
       )
@@ -495,8 +532,8 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
 app.patch('/api/reservations/:id', authenticate, requireStudentReady, asyncRoute(async (req, res) => {
   const dateKey = String(req.body.dateKey || '').slice(0, 10)
   const startHour = Number(req.body.startHour)
-  const classHours = getClassHours(dateKey)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !Number.isInteger(startHour) || !classHours || startHour < classHours.startHour || startHour >= classHours.endHour) return sendError(res, 400, 'La hora seleccionada está fuera del horario de clases de ese día.', 'INVALID_SLOT')
+  const { hours: classHours, closure } = /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? await getOpenHours(dateKey) : { hours: null, closure: null }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !Number.isInteger(startHour) || !classHours || startHour < classHours.startHour || startHour >= classHours.endHour) return sendError(res, 400, closureMessage(dateKey, closure), closure ? 'ACADEMY_CLOSED' : 'INVALID_SLOT')
   const bookableDateKey = await getBookableDateKey()
   if (dateKey !== bookableDateKey) throw Object.assign(new Error('Solo puedes reservar para el siguiente día de clases.'), { status: 400 })
   const connection = await pool.getConnection()
@@ -532,7 +569,7 @@ app.patch('/api/reservations/:id', authenticate, requireStudentReady, asyncRoute
     const [rooms] = await connection.query(
       `SELECT s.id FROM salones s LEFT JOIN reservas r ON r.salon_id = s.id AND r.fecha = ?
        AND r.estado = 'Confirmada' AND r.id <> ? AND r.hora_inicio < ? AND r.hora_fin > ?
-       WHERE s.es_rosetta = FALSE
+       WHERE s.es_rosetta = FALSE AND s.activo = TRUE
        GROUP BY s.id, s.capacidad_maxima HAVING COUNT(r.id) < s.capacidad_maxima ORDER BY s.id LIMIT 1`,
       [dateKey, req.params.id, end, start],
     )
@@ -603,7 +640,7 @@ app.get('/api/reception/students', authenticate, requireRole('reception'), async
 const serializeRoom = (room) => ({ ...room, isRosetta: Boolean(room.isRosetta) })
 app.get('/api/reception/rooms', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
   const [rows] = await pool.query(
-    'SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones ORDER BY nombre_salon',
+    'SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones WHERE activo = TRUE ORDER BY nombre_salon',
   )
   res.json({ rooms: rows.map(serializeRoom) })
 }))
@@ -614,11 +651,11 @@ const CLASS_TYPES = ['Lesson', 'Chat', 'Club']
 const formatClassLabel = (classType, lessonNumber) => (classType === 'Lesson' ? `Lesson ${lessonNumber}` : classType || null)
 const toTimeValue = (hour) => `${String(hour).padStart(2, '0')}:00:00`
 const toHourLabel = (hour) => `${String(hour).padStart(2, '0')}:00`
-function requireClassHour(date, value) {
+async function requireClassHour(date, value) {
   const hour = Number(value)
-  const classHours = getClassHours(date)
+ const { hours: classHours, closure } = await getOpenHours(date)
   if (!classHours || !Number.isInteger(hour) || hour < classHours.startHour || hour >= classHours.endHour) {
-    throw Object.assign(new Error('Selecciona una hora dentro del horario de clases de ese día.'), { status: 400 })
+   throw Object.assign(new Error(closure ? closureMessage(date, closure) : 'Selecciona una hora dentro del horario de clases de ese día.'), { status: 400, code: closure ? 'ACADEMY_CLOSED' : 'INVALID_HOUR' })
   }
   return hour
 }
@@ -633,7 +670,7 @@ async function getHourAssignments(date, hour, db = pool) {
      FROM salones s
      LEFT JOIN asignaciones_diarias_salon d ON d.salon_id = s.id AND d.fecha = ?
      LEFT JOIN bloques_diarios_salon b ON b.salon_id = s.id AND b.fecha = ? AND b.hora_inicio = ?
-     WHERE s.es_rosetta = FALSE
+     WHERE s.es_rosetta = FALSE AND s.activo = TRUE
      ORDER BY s.nombre_salon, s.id`,
     [date, date, toTimeValue(hour)],
   )
@@ -680,7 +717,7 @@ async function getHourReservations(date, hour, type) {
 }
 
 async function getRosettaRooms(date, hour) {
-  const [rooms] = await pool.query('SELECT id, nombre_salon AS name, capacidad_maxima AS capacity, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher FROM salones WHERE es_rosetta = TRUE ORDER BY id')
+  const [rooms] = await pool.query('SELECT id, nombre_salon AS name, capacidad_maxima AS capacity, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher FROM salones WHERE es_rosetta = TRUE AND activo = TRUE ORDER BY id')
   if (!rooms.length) return []
   const students = await getHourReservations(date, hour, 'Rosetta')
   // Normalmente hay un solo salón de Rosetta; si hay varios, los alumnos se reparten en orden según el cupo.
@@ -700,9 +737,14 @@ async function getRosettaRooms(date, hour) {
   })
 }
 
+app.get('/api/reception/class-hours', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+  const date = requireDateKey(String(req.query.date || ''))
+  const { hours, closure } = await getOpenHours(date)
+  res.json({ date, hours: hours ? Array.from({ length: hours.endHour - hours.startHour }, (_, index) => hours.startHour + index) : [], closure })
+}))
 app.get('/api/reception/hourly-room-assignments', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
   const date = requireDateKey(String(req.query.date || ''))
-  const hour = requireClassHour(date, req.query.hour)
+  const hour = await requireClassHour(date, req.query.hour)
   const [rooms, reserved, rosettaRooms] = await Promise.all([
     getHourAssignments(date, hour),
     getHourReservations(date, hour, 'Clase'),
@@ -721,7 +763,7 @@ app.get('/api/reception/hourly-room-assignments', authenticate, requireRole('rec
 
 app.put('/api/reception/hourly-room-assignments/:date/:hour', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
   const date = requireDateKey(String(req.params.date || ''))
-  const hour = requireClassHour(date, req.params.hour)
+  const hour = await requireClassHour(date, req.params.hour)
   const rooms = req.body.rooms
   if (!Array.isArray(rooms) || rooms.length > 100) return sendError(res, 400, 'La lista de salones es obligatoria.', 'INVALID_ROOMS')
   const seenRooms = new Set()
@@ -753,7 +795,7 @@ app.put('/api/reception/hourly-room-assignments/:date/:hour', authenticate, requ
         COALESCE(d.profesor_manana, s.profesor_manana) AS morningTeacher,
         COALESCE(d.profesor_tarde, s.profesor_tarde) AS afternoonTeacher
        FROM salones s LEFT JOIN asignaciones_diarias_salon d ON d.salon_id = s.id AND d.fecha = ?
-       WHERE s.es_rosetta = FALSE FOR UPDATE`,
+       WHERE s.es_rosetta = FALSE AND s.activo = TRUE FOR UPDATE`,
       [date],
     )
     const roomsById = new Map(dbRooms.map((room) => [room.id, room]))
@@ -814,11 +856,11 @@ app.get('/api/reception/daily-room-assignments/tv', authenticate, requireAnyRole
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  const classHours = getClassHours(date)
-  if (!classHours) return res.json({ date, currentTime, generatedAt: now.toISOString(), hour: null, hours: [], rooms: [] })
+  const { hours: classHours, closure } = await getOpenHours(date)
+  if (!classHours) return res.json({ date, currentTime, generatedAt: now.toISOString(), hour: null, hours: [], rooms: [], closure })
   const hours = Array.from({ length: classHours.endHour - classHours.startHour }, (_, index) => classHours.startHour + index)
   let hour
-  if (req.query.hour) hour = requireClassHour(date, String(req.query.hour).slice(0, 2))
+  if (req.query.hour) hour = await requireClassHour(date, String(req.query.hour).slice(0, 2))
   else if (date === today) hour = Math.min(Math.max(now.getHours() + (now.getMinutes() >= TV_NEXT_HOUR_FROM_MINUTE ? 1 : 0), classHours.startHour), classHours.endHour - 1)
   else hour = classHours.startHour
   const [classRooms, rosettaRooms] = await Promise.all([getHourAssignments(date, hour), getRosettaRooms(date, hour)])
@@ -849,6 +891,7 @@ app.get('/api/reception/daily-room-assignments/tv', authenticate, requireAnyRole
     isCurrentHour: date === today && now.getHours() === hour,
     hours: hours.map(toHourLabel),
     rooms,
+    closure,
   })
 }))
 
@@ -884,9 +927,85 @@ app.patch('/api/reception/rooms/:id', authenticate, requireRole('reception'), as
 }))
 
 app.delete('/api/reception/rooms/:id', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
-  const [result] = await pool.query('DELETE FROM salones WHERE id = ?', [req.params.id])
-  if (!result.affectedRows) return sendError(res, 404, 'Salón no encontrado.', 'ROOM_NOT_FOUND')
-  res.status(204).end()
+  const [rooms] = await pool.query('SELECT id FROM salones WHERE id = ? AND activo = TRUE', [req.params.id])
+  if (!rooms[0]) return sendError(res, 404, 'Salón no encontrado.', 'ROOM_NOT_FOUND')
+  try {
+    await pool.query('DELETE FROM salones WHERE id = ?', [req.params.id])
+    return res.json({ message: 'Salón eliminado.' })
+  } catch (error) {
+    if (!String(error.code || '').startsWith('ER_ROW_IS_REFERENCED')) throw error
+  }
+  // Tiene historial de reservas: se oculta (deja de aparecer y de recibir alumnos) sin borrar el historial.
+  await pool.query('UPDATE salones SET activo = FALSE WHERE id = ?', [req.params.id])
+  await pool.query('DELETE FROM bloques_diarios_salon WHERE salon_id = ? AND fecha >= CURDATE()', [req.params.id])
+  res.json({ message: 'Salón eliminado. Tenía historial de reservas, así que el historial se conserva.' })
+}))
+
+const todayKeyMx = () => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+app.get('/api/reception/closures', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
+  const [rows] = await pool.query(
+    `SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS date, tipo AS type, hora_cierre AS closeHour, motivo AS reason
+     FROM dias_cerrados WHERE fecha >= ? ORDER BY fecha`,
+    [todayKeyMx()],
+  )
+  res.json({ closures: rows.map((row) => ({ ...row, closeHour: row.closeHour === null ? null : Number(row.closeHour) })) })
+}))
+app.post('/api/reception/closures', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+  const date = requireDateKey(String(req.body.date || ''))
+  const type = req.body.type
+  const reason = String(req.body.reason || '').trim()
+  if (date < todayKeyMx()) return sendError(res, 400, 'Elige una fecha de hoy en adelante.', 'INVALID_DATE')
+  if (!CLOSURE_TYPES.includes(type)) return sendError(res, 400, 'Elige si la academia cierra todo el día o cierra temprano.', 'INVALID_CLOSURE_TYPE')
+  if (reason.length > 120) return sendError(res, 400, 'El motivo debe tener como máximo 120 caracteres.', 'REASON_TOO_LONG')
+  const base = getClassHours(date)
+  if (!base) return sendError(res, 400, 'Ese día no hay clases (domingo).', 'NO_CLASSES')
+  const closeHour = type === 'Cierre temprano' ? Number(req.body.closeHour) : null
+  if (type === 'Cierre temprano' && (!Number.isInteger(closeHour) || closeHour <= base.startHour || closeHour >= base.endHour)) {
+    return sendError(res, 400, `La hora de cierre debe estar entre las ${base.startHour + 1}:00 y las ${base.endHour - 1}:00.`, 'INVALID_CLOSE_HOUR')
+  }
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    // Reservas confirmadas que quedarían fuera del horario.
+    const [affected] = await connection.query(
+      `SELECT id FROM reservas WHERE fecha = ? AND estado = 'Confirmada' AND (? IS NULL OR hora_fin > ?) FOR UPDATE`,
+      [date, closeHour === null ? null : toTimeValue(closeHour), closeHour === null ? null : toTimeValue(closeHour)],
+    )
+    if (affected.length && req.body.cancelReservations !== true) {
+      await connection.rollback()
+      return res.status(409).json({
+        message: affected.length === 1 ? 'Hay 1 reserva confirmada en ese horario. Si continúas, se cancelará.' : `Hay ${affected.length} reservas confirmadas en ese horario. Si continúas, se cancelarán.`,
+        code: 'CLOSURE_HAS_RESERVATIONS',
+        affectedReservations: affected.length,
+      })
+    }
+    if (affected.length) await connection.query(`UPDATE reservas SET estado = 'Cancelada' WHERE id IN (${affected.map(() => '?').join(', ')})`, affected.map((row) => row.id))
+    await connection.query(
+      closeHour === null ? 'DELETE FROM bloques_diarios_salon WHERE fecha = ?' : 'DELETE FROM bloques_diarios_salon WHERE fecha = ? AND hora_fin > ?',
+      closeHour === null ? [date] : [date, toTimeValue(closeHour)],
+    )
+    await connection.query(
+      `INSERT INTO dias_cerrados (fecha, tipo, hora_cierre, motivo) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE tipo = VALUES(tipo), hora_cierre = VALUES(hora_cierre), motivo = VALUES(motivo)`,
+      [date, type, closeHour, reason],
+    )
+    await connection.commit()
+    res.status(201).json({ message: `Día guardado.${affected.length === 1 ? ' Se canceló 1 reserva.' : affected.length ? ` Se cancelaron ${affected.length} reservas.` : ''}`, cancelledReservations: affected.length })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
+}))
+app.delete('/api/reception/closures/:date', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+  const date = requireDateKey(String(req.params.date || ''))
+  const [result] = await pool.query('DELETE FROM dias_cerrados WHERE fecha = ?', [date])
+  if (!result.affectedRows) return sendError(res, 404, 'Ese día no estaba marcado.', 'CLOSURE_NOT_FOUND')
+  res.json({ message: 'El día vuelve a tener su horario normal.' })
 }))
 
 app.post('/api/reception/students', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
@@ -1121,4 +1240,10 @@ app.use((error, req, res, _next) => {
   return sendError(res, status, message, code)
 })
 
-app.listen(port)
+app.listen(port, () => {
+  getMissingSchema()
+    .then((missing) => {
+      if (missing.length) console.error(`\n*** LA BASE DE DATOS NO ESTÁ ACTUALIZADA ***\nFaltan: ${missing.join(', ')}\nEjecuta database/actualizar-base.sql en MySQL Workbench (con root) y reinicia la API.\n`)
+    })
+    .catch((error) => console.error('No se pudo verificar la base de datos al iniciar.', error.code || error.message))
+})

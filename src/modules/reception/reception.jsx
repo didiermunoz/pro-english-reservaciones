@@ -4,6 +4,7 @@ import { api } from '../../Services/api'
 import { getLevel, LEVELS } from '../../Services/levels'
 import { formatModality, getContractExpiry } from '../../Services/scheduleUtils'
 import { useStudent } from '../../Services/useStudent'
+import ClosedDaysPanel from './ClosedDaysPanel'
 import './reception.css'
 import './reception-api.css'
 
@@ -129,6 +130,11 @@ export default function Reception() {
       setNotice('Selecciona un nivel válido.')
       return
     }
+    const duplicate = students.find((student) => student.id !== editingId && student.matricula.trim().toLowerCase() === form.matricula.trim().toLowerCase())
+    if (duplicate) {
+      setNotice(`La matrícula ${duplicate.matricula} ya está registrada a nombre de ${duplicate.name}.`)
+      return
+    }
     if (!editingId && !form.rosetta) {
       setNotice('Indica si el estudiante toma Rosetta.')
       return
@@ -239,13 +245,14 @@ export default function Reception() {
     if (!pendingRoomDelete) return
     setSaving(true)
     try {
-      await api.deleteRoom(token, pendingRoomDelete.id)
-      setPendingRoomDelete(null)
-      setNotice('Salón eliminado.')
+      const result = await api.deleteRoom(token, pendingRoomDelete.id)
+      setNotice(result.message || 'Salón eliminado.')
       await loadRooms()
     } catch (error) {
       setNotice(error.message)
     } finally {
+      // Se cierra el diálogo también si hubo error, para que el aviso quede visible.
+      setPendingRoomDelete(null)
       setSaving(false)
     }
   }
@@ -266,20 +273,21 @@ export default function Reception() {
         <button className={tab === 'students' ? 'active' : ''} type="button" onClick={() => setTab('students')}>Estudiantes <span>{students.length}</span></button>
         <button className={tab === 'reservations' ? 'active' : ''} type="button" onClick={() => setTab('reservations')}>Reservas <span>{reservations.length}</span></button>
         <button className={tab === 'rooms' ? 'active' : ''} type="button" onClick={() => setTab('rooms')}>Salones <span>{rooms.length}</span></button>
+        <button className={tab === 'closures' ? 'active' : ''} type="button" onClick={() => setTab('closures')}>Días cerrados</button>
         <button type="button" onClick={() => navigate('/recepcion/asignacion-diaria')}>Asignación Diaria de Salones</button>
       </nav>
 
       {notice && <div className="reception-notice" role="status">{notice}{temporaryPassword && <strong className="temporary-password">{temporaryPassword}</strong>}</div>}
 
       <section className="reception-panel">
-        <div className="reception-toolbar">
+        {tab !== 'closures' && <div className="reception-toolbar">
           <label className="reception-search">Buscar<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nombre o matrícula" /></label>
           {tab === 'reservations' && <>
             <label className="reception-date">Fecha<input type="date" value={date} onChange={(event) => { setDate(event.target.value); setReservationHour('') }} /></label>
             <label>Estado<select value={reservationStatus} onChange={(event) => { setReservationStatus(event.target.value); setReservationHour('') }}><option value="">Sin cancelar</option><option value="Confirmada">Pendiente</option><option value="Cancelada">Cancelada</option><option value="Completada">Asistió</option></select></label>
           </>}
           <button type="button" className="reception-refresh" disabled={loading} onClick={() => { setLoading(true); setNotice(''); reload() }}>{loading ? 'Consultando...' : 'Actualizar datos'}</button>
-        </div>
+        </div>}
 
         {tab === 'students' ? <div className="reception-management-grid">
           <section className="reception-list-section">
@@ -352,12 +360,12 @@ export default function Reception() {
             <button type="submit" disabled={saving}>{saving ? 'Guardando...' : editingRoomId ? 'Guardar cambios' : 'Registrar salón'}</button>
             {editingRoomId && <button className="secondary" type="button" onClick={() => { setEditingRoomId(null); setRoomForm(emptyRoomForm) }}>Cancelar edición</button>}
           </form>
-        </div> : null}
+        </div> : tab === 'closures' ? <ClosedDaysPanel token={token} /> : null}
       </section>
 
       {pendingDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-heading"><h2 id="delete-heading">Eliminar estudiante</h2><p>Se eliminará a {pendingDelete.name} y sus reservas asociadas.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteStudent}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingDelete(null)}>Cancelar</button></div></section></div>}
       {pendingPasswordReset && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-password-heading"><h2 id="reset-password-heading">Restablecer contraseña</h2><p>Se generará una contraseña temporal nueva para {pendingPasswordReset.name}. La contraseña actual dejará de funcionar.</p><div><button type="button" disabled={saving} onClick={resetStudentPassword}>{saving ? 'Restableciendo...' : 'Restablecer contraseña'}</button><button type="button" disabled={saving} onClick={() => setPendingPasswordReset(null)}>Cancelar</button></div></section></div>}
-      {pendingRoomDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-room-heading"><h2 id="delete-room-heading">Eliminar salón</h2><p>¿Eliminar {pendingRoomDelete.name}? Los salones con reservas no se pueden borrar.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteRoom}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingRoomDelete(null)}>Cancelar</button></div></section></div>}
+      {pendingRoomDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-room-heading"><h2 id="delete-room-heading">Eliminar salón</h2><p>¿Eliminar {pendingRoomDelete.name}? Si tiene reservas anteriores, se conserva su historial y el salón deja de aparecer.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteRoom}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingRoomDelete(null)}>Cancelar</button></div></section></div>}
     </main>
   )
 }

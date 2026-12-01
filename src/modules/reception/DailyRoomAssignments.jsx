@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../Services/api'
 import { getLevel } from '../../Services/levels'
@@ -18,8 +18,7 @@ const getClassHours = (dateKey) => {
 }
 
 // Por defecto, la siguiente hora: a las 12:50 se acomoda a quienes tienen clase a la 1.
-const getDefaultHour = (dateKey) => {
-  const hours = getClassHours(dateKey)
+const getDefaultHour = (dateKey, hours = getClassHours(dateKey)) => {
   if (!hours.length) return null
   if (dateKey !== toDateKey(new Date())) return hours[0]
   const next = new Date().getHours() + 1
@@ -63,7 +62,23 @@ export default function DailyRoomAssignments() {
   const [notice, setNotice] = useState('')
   const [noticeIsError, setNoticeIsError] = useState(false)
   const [dropTarget, setDropTarget] = useState(null)
-  const hours = useMemo(() => getClassHours(date), [date])
+  // Horario real del día según la API (respeta días cerrados y cierres temprano).
+  const [dayInfo, setDayInfo] = useState({ date: null, hours: [], closure: null })
+  const hours = dayInfo.date === date ? dayInfo.hours : getClassHours(date)
+
+  useEffect(() => {
+    let active = true
+    api.receptionClassHours(token, date)
+      .then((result) => {
+        if (!active) return
+        const dayHours = result.hours || []
+        setDayInfo({ date, hours: dayHours, closure: result.closure || null })
+        setHour((current) => (dayHours.includes(current) ? current : getDefaultHour(date, dayHours)))
+        if (!dayHours.length) setLoading(false)
+      })
+      .catch(() => { if (active) setDayInfo({ date, hours: getClassHours(date), closure: null }) })
+    return () => { active = false }
+  }, [token, date])
 
   const applyData = (result) => {
     setRooms(result.rooms || [])
@@ -86,7 +101,7 @@ export default function DailyRoomAssignments() {
   }, [token, date, hour])
 
   useEffect(() => {
-    if (hour === null) return undefined
+    if (hour === null || dayInfo.date !== date) return undefined
     let active = true
     api.receptionHourlyAssignments(token, date, hour)
       .then((result) => { if (active) applyData(result) })
@@ -97,7 +112,7 @@ export default function DailyRoomAssignments() {
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [token, date, hour])
+  }, [token, date, hour, dayInfo.date])
 
   // Refresca cada minuto para ver reservas nuevas, solo si no hay cambios sin guardar.
   useEffect(() => {
@@ -239,14 +254,15 @@ export default function DailyRoomAssignments() {
         <input id="assignment-date" type="date" value={date} onChange={(event) => changeDate(event.target.value)} />
         <label htmlFor="assignment-hour">Hora de clase</label>
         <select id="assignment-hour" value={hour ?? ''} disabled={!hours.length} onChange={(event) => changeHour(event.target.value)}>
-          {hours.length ? hours.map((value) => <option key={value} value={value}>{hourLabel(value)} – {hourLabel(value + 1)}</option>) : <option value="">Sin clases (domingo)</option>}
+          {hours.length ? hours.map((value) => <option key={value} value={value}>{hourLabel(value)} – {hourLabel(value + 1)}</option>) : <option value="">Sin clases ese día</option>}
         </select>
         <span>{user?.name}</span>
         <button type="button" onClick={() => { if (confirmDiscard()) { setLoading(true); setNotice(''); loadHour() } }} disabled={loading}>{loading ? 'Consultando...' : 'Actualizar'}</button>
       </div>
 
       {notice && <p className={`daily-notice ${noticeIsError ? 'is-error' : 'is-success'}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>}
-      {hour === null ? <p className="daily-empty">No hay clases ese día.</p> : loading ? <p className="daily-empty">Cargando asignaciones...</p> : <>
+      {dayInfo.date === date && dayInfo.closure?.type === 'Cierre temprano' && <p className="daily-notice is-error" role="status">Este día la academia cierra a las {hourLabel(dayInfo.closure.closeHour)}{dayInfo.closure.reason ? ` (${dayInfo.closure.reason})` : ''}.</p>}
+      {hour === null ? <p className="daily-empty">{dayInfo.date === date && dayInfo.closure?.type === 'Cerrado' ? `La academia está cerrada este día${dayInfo.closure.reason ? ` (${dayInfo.closure.reason})` : ''}.` : 'No hay clases ese día.'}</p> : loading ? <p className="daily-empty">Cargando asignaciones...</p> : <>
         <section className="hourly-pool" aria-labelledby="hourly-pool-title">
           <div className="hourly-pool-heading">
             <h2 id="hourly-pool-title">Con clase a las {hourLabel(hour)} · sin salón <span className="hourly-count">{unassigned.length}</span></h2>

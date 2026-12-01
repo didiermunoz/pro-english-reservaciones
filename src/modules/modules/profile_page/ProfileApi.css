@@ -55,3 +55,12 @@
 .stat-card-rosetta { border-top: 4px solid #7c3aed; }
 .stat-card-rosetta .stat-chip { color: #6d28d9; background: #f5f3ff; }
 .stat-card-rosetta .progress-fill { background: #7c3aed; }
+
+/* Cancelar horas sueltas de un bloque */
+.class-hours { display: grid; flex: 1 0 100%; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.class-hours li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: .9rem; font-weight: 600; }
+.class-hours .btn-cancel-hour { min-height: 40px; padding: .4rem .7rem; font-size: .85rem; }
+@media (max-width: 700px) {
+  .class-hours li { flex-direction: column; align-items: stretch; }
+  .profile-container .class-hours .btn-cancel-hour { width: 100%; font-size: 15px; }
+}

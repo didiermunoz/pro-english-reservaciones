@@ -357,3 +357,10 @@ body:has(.reception-workspace) {
 .reception-rosetta-badge { display: inline-block; padding: 2px 8px; border: 1px solid #c4b5fd; border-radius: 999px; color: #6d28d9; background: #f5f3ff; font-size: .72rem; font-weight: 800; }
 .reception-workspace .reception-checkbox { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .reception-workspace .reception-checkbox input { width: 18px; height: 18px; min-height: 0; margin: 0; }
+
+/* Días cerrados */
+.closed-days-help { margin: 0 0 12px; color: #64748b; font-size: .85rem; }
+.closed-days-warning { margin: 0; color: #b91c1c; font-size: .85rem; font-weight: 700; }
+.closed-days-badge { display: inline-block; padding: 2px 8px; border: 1px solid #fcd34d; border-radius: 999px; color: #92400e; background: #fef3c7; font-size: .72rem; font-weight: 800; white-space: nowrap; }
+.closed-days-badge.is-closed { border-color: #fca5a5; color: #b91c1c; background: #fee2e2; }
+.closed-days .reception-notice { margin: 0 0 12px; }

@@ -17,12 +17,14 @@ const groupReservations = (reservations) => reservations.reduce((groups, reserva
   if (previous && previous.dateKey === reservation.dateKey && previous.endHour === reservation.startHour) {
     previous.endHour = reservation.endHour
     previous.ids.push(reservation.id)
+    previous.hours.push({ id: reservation.id, dateKey: reservation.dateKey, startTime: reservation.startTime, startHour: reservation.startHour, endHour: reservation.endHour })
     previous.time = `${formatHour(previous.startHour)} - ${formatHour(previous.endHour)}`
     return groups
   }
   groups.push({
     id: reservation.id,
     ids: [reservation.id],
+    hours: [{ id: reservation.id, dateKey: reservation.dateKey, startTime: reservation.startTime, startHour: reservation.startHour, endHour: reservation.endHour }],
     dateKey: reservation.dateKey,
     title: reservation.lesson,
     startTime: reservation.startTime,
@@ -152,9 +154,15 @@ export const Profile = () => {
           {upcomingClasses.length === 0 ? <div className="empty-card"><p>No tienes clases confirmadas.</p></div> : <div className="classes-stack">
             {upcomingClasses.map((item) => <div key={item.id} className="class-item">
               <div className="class-info"><h4>{item.title}</h4><p>Fecha: {formatDate(item.dateKey)}</p><p>Horario: {item.time}</p></div>
-              <button className="btn-cancel" type="button" disabled={loading || !canCancelReservation(item)} onClick={() => setPendingCancellation(item)}>Cancelar bloque ({item.ids.length} {item.ids.length === 1 ? 'hora' : 'horas'})</button>
+              {item.hours.length > 1 && <ul className="class-hours" aria-label="Horas de este bloque">
+                {item.hours.map((hour) => <li key={hour.id}>
+                  <span>{formatHour(hour.startHour)} - {formatHour(hour.endHour)}</span>
+                  <button className="btn-cancel btn-cancel-hour" type="button" disabled={loading || !canCancelReservation(hour)} onClick={() => setPendingCancellation({ id: item.id, ids: [hour.id], dateKey: item.dateKey, time: `${formatHour(hour.startHour)} - ${formatHour(hour.endHour)}` })}>Cancelar esta hora</button>
+                </li>)}
+              </ul>}
+              <button className="btn-cancel" type="button" disabled={loading || !canCancelReservation(item)} onClick={() => setPendingCancellation(item)}>{item.ids.length === 1 ? 'Cancelar clase' : `Cancelar bloque completo (${item.ids.length} horas)`}</button>
               {pendingCancellation?.id === item.id && <div className="profile-confirm" role="alertdialog" aria-label="Confirmar cancelación">
-                <span>¿Cancelar {pendingCancellation.ids.length} {pendingCancellation.ids.length === 1 ? 'hora' : 'horas'} del {formatDate(pendingCancellation.dateKey)}?</span>
+                <span>¿Cancelar {pendingCancellation.ids.length} {pendingCancellation.ids.length === 1 ? 'hora' : 'horas'} del {formatDate(pendingCancellation.dateKey)} ({pendingCancellation.time})?</span>
                 <button className="profile-confirm-danger" type="button" disabled={loading} onClick={handleCancel}>{loading ? 'Procesando...' : 'Confirmar cancelación'}</button>
                 <button type="button" onClick={() => setPendingCancellation(null)}>Conservar</button>
               </div>}

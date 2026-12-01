@@ -1150,6 +1150,15 @@ a {
   font-size: .78rem;
 }
 
+.footer-column {
+  min-width: 0;
+}
+
+.footer-column a,
+.footer-column span {
+  overflow-wrap: anywhere;
+}
+
 .footer-column a {
   text-decoration: none;
   transition: color .2s ease;
@@ -1481,7 +1490,7 @@ a {
   }
 
   .student-brand > span::after {
-    content: 'Pro English Academy';
+    content: 'Pro English Academy Sur';
     font-size: .8125rem;
   }
 
@@ -2265,6 +2274,19 @@ a {
     color: #334155;
     font-size: .875rem;
     text-decoration: none;
+  }
+
+  .footer-column span {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    border-bottom: 1px solid rgba(15, 23, 42, .06);
+    color: #334155;
+    font-size: .875rem;
+  }
+
+  .footer-column a {
+    padding: 8px 0;
   }
 
   .footer-column a:last-child {

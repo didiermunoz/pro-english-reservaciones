@@ -364,3 +364,11 @@ body:has(.reception-workspace) {
 .closed-days-badge { display: inline-block; padding: 2px 8px; border: 1px solid #fcd34d; border-radius: 999px; color: #92400e; background: #fef3c7; font-size: .72rem; font-weight: 800; white-space: nowrap; }
 .closed-days-badge.is-closed { border-color: #fca5a5; color: #b91c1c; background: #fee2e2; }
 .closed-days .reception-notice { margin: 0 0 12px; }
+
+/* Avisos importantes dentro de la página */
+.reception-dialog-alert { border-top: 5px solid #dc2626; }
+.reception-dialog-alert h2 { color: #b91c1c; }
+.reception-dialog-alert p { color: #1f2937; font-size: .95rem; line-height: 1.5; }
+.reception-workspace input.is-invalid { border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .15); }
+.reception-field-error { margin: -6px 0 0; color: #b91c1c; font-size: .8rem; font-weight: 700; }
+.reception-workspace .reception-dialog.reception-dialog-alert div button:only-child { border-color: #0052cc; color: #fff; background: #0052cc; }

@@ -285,3 +285,13 @@
 .hourly-class-fields label:only-child {
   grid-column: 1 / -1;
 }
+
+/* Aviso de cambios sin guardar (dentro de la página) */
+.hourly-dialog-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, .42); }
+.hourly-dialog { width: min(100%, 440px); padding: 22px; border: 1px solid #e2e8f0; border-top: 5px solid #f59e0b; border-radius: 12px; background: #fff; box-shadow: 0 20px 50px rgba(15, 23, 42, .2); }
+.hourly-dialog h2 { margin: 0 0 10px; color: #92400e; font-size: 1.1rem; }
+.hourly-dialog p { margin: 0 0 16px; color: #1f2937; line-height: 1.5; }
+.hourly-dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.hourly-dialog-actions button { min-height: 44px; padding: 8px 16px; border: 1px solid #0757c9; border-radius: 8px; color: #fff; background: #0757c9; font: inherit; font-weight: 800; cursor: pointer; }
+.hourly-dialog-actions button.danger { border-color: #b91c1c; color: #b91c1c; background: #fff; }
+.hourly-dialog-actions button:focus-visible { outline: 3px solid rgba(7, 87, 201, .45); outline-offset: 2px; }

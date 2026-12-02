@@ -121,19 +121,33 @@ export default function DailyRoomAssignments() {
     return () => window.clearInterval(interval)
   }, [dirty, loadHour])
 
-  const confirmDiscard = () => !dirty || window.confirm('Hay cambios sin guardar en esta hora. ¿Descartarlos?')
+  // Si hay cambios sin guardar, se pide confirmación con un aviso dentro de la página.
+  const [pendingDiscard, setPendingDiscard] = useState(null)
+  const runOrConfirm = (action) => {
+    if (dirty) setPendingDiscard({ action })
+    else action()
+  }
   const changeDate = (value) => {
-    if (!value || !confirmDiscard()) return
-    setNotice('')
-    setLoading(true)
-    setDate(value)
-    setHour(getDefaultHour(value))
+    if (!value) return
+    runOrConfirm(() => {
+      setNotice('')
+      setLoading(true)
+      setDate(value)
+      setHour(getDefaultHour(value))
+    })
   }
   const changeHour = (value) => {
-    if (!confirmDiscard()) return
-    setNotice('')
-    setLoading(true)
-    setHour(Number(value))
+    runOrConfirm(() => {
+      setNotice('')
+      setLoading(true)
+      setHour(Number(value))
+    })
+  }
+  const discardAndContinue = () => {
+    const next = pendingDiscard?.action
+    setPendingDiscard(null)
+    setDirty(false)
+    next?.()
   }
   const toggleSelected = (studentId) => {
     setSelectedIds((current) => current.includes(studentId) ? current.filter((id) => id !== studentId) : [...current, studentId])
@@ -232,7 +246,6 @@ export default function DailyRoomAssignments() {
     }
   }
 
-  const shiftLabel = hour >= 13 ? 'tarde' : 'mañana'
   const assignedCount = rooms.reduce((total, room) => total + room.students.length, 0)
 
   return (
@@ -257,7 +270,7 @@ export default function DailyRoomAssignments() {
           {hours.length ? hours.map((value) => <option key={value} value={value}>{hourLabel(value)} – {hourLabel(value + 1)}</option>) : <option value="">Sin clases ese día</option>}
         </select>
         <span>{user?.name}</span>
-        <button type="button" onClick={() => { if (confirmDiscard()) { setLoading(true); setNotice(''); loadHour() } }} disabled={loading}>{loading ? 'Consultando...' : 'Actualizar'}</button>
+        <button type="button" onClick={() => runOrConfirm(() => { setLoading(true); setNotice(''); loadHour() })} disabled={loading}>{loading ? 'Consultando...' : 'Actualizar'}</button>
       </div>
 
       {notice && <p className={`daily-notice ${noticeIsError ? 'is-error' : 'is-success'}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>}
@@ -296,7 +309,7 @@ export default function DailyRoomAssignments() {
                     <span className={`hourly-capacity${full ? ' is-full' : ''}`}>{room.students.length}/{room.capacity}</span>
                   </header>
                   <div className="hourly-room-fields">
-                    <label>Maestro ({shiftLabel})<input maxLength="100" value={room.teacher} onChange={(event) => updateRoom(room.id, { teacher: event.target.value })} placeholder="Nombre del maestro" /></label>
+                    <label>Maestro (para todo este día)<input maxLength="100" value={room.teacher} onChange={(event) => updateRoom(room.id, { teacher: event.target.value })} placeholder="Nombre del maestro" /></label>
                     <div className="hourly-class-fields">
                       <label>Clase
                         <select value={room.classType || ''} onChange={(event) => updateRoom(room.id, { classType: event.target.value || null, lessonNumber: event.target.value === 'Lesson' ? room.lessonNumber : null })}>
@@ -334,6 +347,14 @@ export default function DailyRoomAssignments() {
           <button className="daily-save-button" type="button" onClick={saveHour} disabled={saving || !dirty}>{saving ? 'Guardando...' : `Guardar asignación de las ${hourLabel(hour)}`}</button>
         </div>
       </>}
+      {pendingDiscard && <div className="hourly-dialog-backdrop"><section className="hourly-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-heading" aria-describedby="discard-text" onKeyDown={(event) => { if (event.key === 'Escape') setPendingDiscard(null) }}>
+        <h2 id="discard-heading"><span aria-hidden="true">⚠️</span> Tienes cambios sin guardar</h2>
+        <p id="discard-text">Hiciste cambios en la asignación de las {hour !== null ? hourLabel(hour) : ''} que todavía no guardas. Si continúas, se pierden.</p>
+        <div className="hourly-dialog-actions">
+          <button type="button" autoFocus onClick={() => setPendingDiscard(null)}>Seguir editando</button>
+          <button type="button" className="danger" onClick={discardAndContinue}>Descartar cambios</button>
+        </div>
+      </section></div>}
     </main>
   )
 }

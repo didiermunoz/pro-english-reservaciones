@@ -637,7 +637,8 @@ app.get('/api/reception/students', authenticate, requireRole('reception'), async
   res.json({ students: rows.map((row) => ({ ...serializeStudent(row), activeReservations: Number(row.active_reservations) })) })
 }))
 
-const serializeRoom = (room) => ({ ...room, isRosetta: Boolean(room.isRosetta) })
+// Un salón tiene un solo maestro (se guarda igual en las columnas de mañana y tarde).
+const serializeRoom = (room) => ({ ...room, teacher: room.morningTeacher || room.afternoonTeacher || '', isRosetta: Boolean(room.isRosetta) })
 app.get('/api/reception/rooms', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
   const [rows] = await pool.query(
     'SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones WHERE activo = TRUE ORDER BY nombre_salon',
@@ -814,11 +815,10 @@ app.put('/api/reception/hourly-room-assignments/:date/:hour', authenticate, requ
       'DELETE b FROM bloques_diarios_salon b JOIN salones s ON s.id = b.salon_id WHERE b.fecha = ? AND b.hora_inicio = ? AND s.es_rosetta = FALSE',
       [date, toTimeValue(hour)],
     )
-    const isAfternoon = hour >= AFTERNOON_START_HOUR
     for (const room of parsed) {
-      const dbRoom = roomsById.get(room.roomId)
-      const morningTeacher = isAfternoon ? dbRoom.morningTeacher || '' : room.teacher
-      const afternoonTeacher = isAfternoon ? room.teacher : dbRoom.afternoonTeacher || ''
+      // Un maestro por salón: el que se escribe aplica a todo ese día.
+      const morningTeacher = room.teacher
+      const afternoonTeacher = room.teacher
       await connection.query(
         `INSERT INTO asignaciones_diarias_salon (fecha, salon_id, profesor_manana, profesor_tarde) VALUES (?, ?, ?, ?) 
          ON DUPLICATE KEY UPDATE profesor_manana = VALUES(profesor_manana), profesor_tarde = VALUES(profesor_tarde)`,
@@ -897,14 +897,14 @@ app.get('/api/reception/daily-room-assignments/tv', authenticate, requireAnyRole
 
 app.post('/api/reception/rooms', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
   const name = String(req.body.name || '').trim()
-  const morningTeacher = String(req.body.morningTeacher || '').trim()
-  const afternoonTeacher = String(req.body.afternoonTeacher || '').trim()
+  const teacher = String(req.body.teacher ?? req.body.morningTeacher ?? '').trim()
   const capacity = Number(req.body.capacity)
   const isRosetta = req.body.isRosetta === true
-  if (!name || !morningTeacher || !afternoonTeacher || !Number.isInteger(capacity) || capacity < 1) return sendError(res, 400, 'Campos obligatorios incompletos.', 'REQUIRED_FIELDS')
+  if (!name || !teacher || !Number.isInteger(capacity) || capacity < 1) return sendError(res, 400, 'Campos obligatorios incompletos.', 'REQUIRED_FIELDS')
+  if (name.length > 50 || teacher.length > 100) return sendError(res, 400, 'El nombre del salón (máx. 50) o del maestro (máx. 100) es demasiado largo.', 'INVALID_FIELD')
   const [result] = await pool.query(
     'INSERT INTO salones (nombre_salon, profesor_manana, profesor_tarde, capacidad_maxima, es_rosetta) VALUES (?, ?, ?, ?, ?)',
-    [name, morningTeacher, afternoonTeacher, capacity, isRosetta],
+    [name, teacher, teacher, capacity, isRosetta],
   )
   const [rows] = await pool.query('SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones WHERE id = ?', [result.insertId])
   res.status(201).json({ room: serializeRoom(rows[0]) })
@@ -912,14 +912,14 @@ app.post('/api/reception/rooms', authenticate, requireRole('reception'), asyncRo
 
 app.patch('/api/reception/rooms/:id', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
   const name = String(req.body.name || '').trim()
-  const morningTeacher = String(req.body.morningTeacher || '').trim()
-  const afternoonTeacher = String(req.body.afternoonTeacher || '').trim()
+  const teacher = String(req.body.teacher ?? req.body.morningTeacher ?? '').trim()
   const capacity = Number(req.body.capacity)
   const isRosetta = req.body.isRosetta === undefined ? null : req.body.isRosetta === true
-  if (!name || !morningTeacher || !afternoonTeacher || !Number.isInteger(capacity) || capacity < 1) return sendError(res, 400, 'Campos obligatorios incompletos.', 'REQUIRED_FIELDS')
+  if (!name || !teacher || !Number.isInteger(capacity) || capacity < 1) return sendError(res, 400, 'Campos obligatorios incompletos.', 'REQUIRED_FIELDS')
+  if (name.length > 50 || teacher.length > 100) return sendError(res, 400, 'El nombre del salón (máx. 50) o del maestro (máx. 100) es demasiado largo.', 'INVALID_FIELD')
   const [result] = await pool.query(
     'UPDATE salones SET nombre_salon = ?, profesor_manana = ?, profesor_tarde = ?, capacidad_maxima = ?, es_rosetta = COALESCE(?, es_rosetta) WHERE id = ?',
-    [name, morningTeacher, afternoonTeacher, capacity, isRosetta, req.params.id],
+    [name, teacher, teacher, capacity, isRosetta, req.params.id],
   )
   if (!result.affectedRows) return sendError(res, 404, 'Salón no encontrado.', 'ROOM_NOT_FOUND')
   const [rows] = await pool.query('SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones WHERE id = ?', [req.params.id])

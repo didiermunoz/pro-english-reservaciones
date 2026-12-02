@@ -28,6 +28,9 @@ export default function ClosedDaysPanel({ token }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  // Confirmaciones dentro de la página (no ventanas del navegador).
+  const [pendingCancelConfirm, setPendingCancelConfirm] = useState(null)
+  const [pendingRemove, setPendingRemove] = useState(null)
 
   const loadClosures = useCallback(async () => {
     try {
@@ -52,7 +55,28 @@ export default function ClosedDaysPanel({ token }) {
   const hours = classHoursFor(form.date)
   const closeHourOptions = hours ? Array.from({ length: hours.end - hours.start - 1 }, (_, index) => hours.start + 1 + index) : []
 
-  const save = async (event) => {
+  const submitClosure = async (payload) => {
+    setSaving(true)
+    setNotice('')
+    try {
+      const result = await api.saveReceptionClosure(token, payload)
+      setPendingCancelConfirm(null)
+      setNotice(result.message)
+      setForm(emptyForm)
+      await loadClosures()
+    } catch (error) {
+      // Hay alumnos con clase reservada en ese horario: se pide confirmación dentro de la página.
+      if (error.code === 'CLOSURE_HAS_RESERVATIONS') setPendingCancelConfirm({ message: error.message, payload })
+      else {
+        setPendingCancelConfirm(null)
+        setNotice(error.message)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const save = (event) => {
     event.preventDefault()
     if (!hours) {
       setNotice('Ese día es domingo: ya no hay clases.')
@@ -60,43 +84,27 @@ export default function ClosedDaysPanel({ token }) {
     }
     const payload = { date: form.date, type: form.type, reason: form.reason.trim() }
     if (form.type === 'Cierre temprano') payload.closeHour = Number(form.closeHour)
-    setSaving(true)
-    setNotice('')
-    try {
-      let result
-      try {
-        result = await api.saveReceptionClosure(token, payload)
-      } catch (error) {
-        if (error.code !== 'CLOSURE_HAS_RESERVATIONS') throw error
-        // Hay alumnos con clase reservada en ese horario: se pide confirmación antes de cancelarlas.
-        if (!window.confirm(`${error.message}\n\n¿Cancelar esas reservas y guardar el día?`)) {
-          setNotice('No se guardó el día. Las reservas siguen como estaban.')
-          return
-        }
-        result = await api.saveReceptionClosure(token, { ...payload, cancelReservations: true })
-      }
-      setNotice(result.message)
-      setForm(emptyForm)
-      await loadClosures()
-    } catch (error) {
-      setNotice(error.message)
-    } finally {
-      setSaving(false)
-    }
+    submitClosure(payload)
   }
 
-  const remove = async (closure) => {
-    if (!window.confirm(`¿Quitar el ${longDate(closure.date)}? Ese día vuelve a tener su horario normal.`)) return
+  const keepReservations = () => {
+    setPendingCancelConfirm(null)
+    setNotice('No se guardó el día. Las reservas siguen como estaban.')
+  }
+
+  const remove = async () => {
+    if (!pendingRemove) return
     setSaving(true)
     setNotice('')
     try {
-      const result = await api.deleteReceptionClosure(token, closure.date)
+      const result = await api.deleteReceptionClosure(token, pendingRemove.date)
       setNotice(result.message)
       await loadClosures()
     } catch (error) {
       setNotice(error.message)
     } finally {
       setSaving(false)
+      setPendingRemove(null)
     }
   }
 
@@ -112,7 +120,7 @@ export default function ClosedDaysPanel({ token }) {
             <td><span className={`closed-days-badge${closure.type === 'Cerrado' ? ' is-closed' : ''}`}>{closure.type === 'Cerrado' ? 'Cerrado' : 'Cierra temprano'}</span></td>
             <td>{closure.type === 'Cerrado' ? 'Sin clases' : `Clases hasta las ${hourLabel(closure.closeHour)}`}</td>
             <td>{closure.reason || '—'}</td>
-            <td className="reception-row-actions"><button type="button" className="danger" disabled={saving} onClick={() => remove(closure)}>Quitar</button></td>
+            <td className="reception-row-actions"><button type="button" className="danger" disabled={saving} onClick={() => setPendingRemove(closure)}>Quitar</button></td>
           </tr>)}
         </tbody></table></div>}
       </section>
@@ -137,6 +145,24 @@ export default function ClosedDaysPanel({ token }) {
         <p>Si ya hay alumnos con clase reservada en ese horario, se te pedirá confirmar antes de cancelar sus reservas.</p>
         <button type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar día'}</button>
       </form>
+
+      {pendingCancelConfirm && <div className="reception-dialog-backdrop"><section className="reception-dialog reception-dialog-alert" role="alertdialog" aria-modal="true" aria-labelledby="closure-confirm-heading" aria-describedby="closure-confirm-text" onKeyDown={(event) => { if (event.key === 'Escape') keepReservations() }}>
+        <h2 id="closure-confirm-heading"><span aria-hidden="true">⚠️</span> Hay alumnos con clase ese día</h2>
+        <p id="closure-confirm-text">{pendingCancelConfirm.message} ¿Quieres cancelar esas reservas y guardar el día?</p>
+        <div>
+          <button type="button" className="danger" disabled={saving} onClick={() => submitClosure({ ...pendingCancelConfirm.payload, cancelReservations: true })}>{saving ? 'Guardando...' : 'Sí, cancelar reservas y guardar'}</button>
+          <button type="button" autoFocus disabled={saving} onClick={keepReservations}>No, conservar reservas</button>
+        </div>
+      </section></div>}
+
+      {pendingRemove && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="closure-remove-heading" onKeyDown={(event) => { if (event.key === 'Escape') setPendingRemove(null) }}>
+        <h2 id="closure-remove-heading">Quitar día cerrado</h2>
+        <p>¿Quitar el {longDate(pendingRemove.date)}? Ese día vuelve a tener su horario normal.</p>
+        <div>
+          <button type="button" className="danger" disabled={saving} onClick={remove}>{saving ? 'Quitando...' : 'Quitar'}</button>
+          <button type="button" autoFocus disabled={saving} onClick={() => setPendingRemove(null)}>Cancelar</button>
+        </div>
+      </section></div>}
     </div>
   )
 }

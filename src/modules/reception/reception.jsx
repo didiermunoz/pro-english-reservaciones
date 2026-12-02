@@ -14,7 +14,7 @@ const todayKey = () => {
 }
 
 const emptyForm = { matricula: '', name: '', level: '', modality: '', contractEnd: '', weeklyHours: 6, rosetta: '', rosettaPlan: '', rosettaTotalHours: 24 }
-const emptyRoomForm = { name: '', morningTeacher: '', afternoonTeacher: '', capacity: 10, isRosetta: false }
+const emptyRoomForm = { name: '', teacher: '', capacity: 10, isRosetta: false }
 const ROSETTA_PLAN_LABELS = { ilimitado: 'Ilimitado (usa horas semanales)', paquete: 'Paquete de horas', ninguno: 'No toma Rosetta' }
 const formatRosetta = (rosetta) => {
   if (rosetta?.plan === 'ilimitado') return 'Ilimitado'
@@ -38,6 +38,8 @@ export default function Reception() {
   const [pendingDelete, setPendingDelete] = useState(null)
   const [pendingPasswordReset, setPendingPasswordReset] = useState(null)
   const [notice, setNotice] = useState('')
+  // Aviso importante al centro de la pantalla (por ejemplo, matrícula repetida) para que no pase desapercibido.
+  const [formAlert, setFormAlert] = useState(null)
   const [temporaryPassword, setTemporaryPassword] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -98,6 +100,10 @@ export default function Reception() {
     `${reservation.student} ${reservation.studentId}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
     && (!reservationHour || reservation.startTime === reservationHour)
   ))
+  const duplicateStudent = form.matricula.trim()
+    ? students.find((student) => student.id !== editingId && student.matricula.trim().toLowerCase() === form.matricula.trim().toLowerCase())
+    : null
+
   const startEdit = (student) => {
     setEditingId(student.id)
     setForm({
@@ -130,9 +136,8 @@ export default function Reception() {
       setNotice('Selecciona un nivel válido.')
       return
     }
-    const duplicate = students.find((student) => student.id !== editingId && student.matricula.trim().toLowerCase() === form.matricula.trim().toLowerCase())
-    if (duplicate) {
-      setNotice(`La matrícula ${duplicate.matricula} ya está registrada a nombre de ${duplicate.name}.`)
+    if (duplicateStudent) {
+      setFormAlert({ title: 'Matrícula ya registrada', message: `La matrícula ${duplicateStudent.matricula} ya pertenece a ${duplicateStudent.name}. Escribe una matrícula diferente.` })
       return
     }
     if (!editingId && !form.rosetta) {
@@ -164,10 +169,18 @@ export default function Reception() {
       resetForm()
       await Promise.all([loadStudents(), loadReservations()])
     } catch (error) {
-      setNotice(error.message)
+      if (error.code === 'DUPLICATE_RECORD') setFormAlert({ title: 'Matrícula ya registrada', message: `${error.message} Escribe una matrícula diferente.` })
+      else setNotice(error.message)
     } finally {
       setSaving(false)
     }
+  }
+
+  const closeFormAlert = () => {
+    setFormAlert(null)
+    const field = document.getElementById('student-matricula')
+    field?.focus()
+    field?.select()
   }
 
   const deleteStudent = async () => {
@@ -219,7 +232,7 @@ export default function Reception() {
 
   const editRoom = (room) => {
     setEditingRoomId(room.id)
-    setRoomForm({ name: room.name, morningTeacher: room.morningTeacher, afternoonTeacher: room.afternoonTeacher, capacity: room.capacity, isRosetta: Boolean(room.isRosetta) })
+    setRoomForm({ name: room.name, teacher: room.teacher || room.morningTeacher || '', capacity: room.capacity, isRosetta: Boolean(room.isRosetta) })
   }
 
   const saveRoom = async (event) => {
@@ -311,7 +324,8 @@ export default function Reception() {
 
           <form className="reception-student-form" onSubmit={submitStudent}>
             <h2>{editingId ? 'Editar estudiante' : 'Registrar estudiante'}</h2>
-            <label htmlFor="student-matricula">Matrícula<input id="student-matricula" value={form.matricula} onChange={(event) => setForm({ ...form, matricula: event.target.value })} required /></label>
+            <label htmlFor="student-matricula">Matrícula<input id="student-matricula" className={duplicateStudent ? 'is-invalid' : undefined} aria-invalid={Boolean(duplicateStudent)} aria-describedby={duplicateStudent ? 'student-matricula-error' : undefined} value={form.matricula} onChange={(event) => setForm({ ...form, matricula: event.target.value })} required /></label>
+            {duplicateStudent && <p className="reception-field-error" id="student-matricula-error" role="alert">Esta matrícula ya está registrada a nombre de {duplicateStudent.name}.</p>}
             <label htmlFor="student-name">Nombre completo<input id="student-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
             <label htmlFor="student-level">Nivel<select id="student-level" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })} required><option value="" disabled>Selecciona un nivel</option>{LEVELS.map((level) => <option key={level.code} value={level.code}>{level.code} — {level.name}</option>)}</select></label>
             <label htmlFor="student-weekly-hours">Horas semanales<input id="student-weekly-hours" type="number" min="1" step="1" value={form.weeklyHours} onChange={(event) => setForm({ ...form, weeklyHours: event.target.value })} required /></label>
@@ -346,15 +360,14 @@ export default function Reception() {
         </section> : tab === 'rooms' ? <div className="reception-management-grid">
           <section className="reception-list-section">
             <div className="reception-section-heading"><h2>Salones registrados</h2><span>{rooms.length} resultados</span></div>
-            {loading ? <p className="reception-empty">Cargando salones...</p> : rooms.length === 0 ? <p className="reception-empty">No hay salones registrados.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Salón</th><th>Profesor mañana</th><th>Profesor tarde</th><th>Aforo</th><th>Tipo</th><th>Acciones</th></tr></thead><tbody>
-              {rooms.map((room) => <tr key={room.id}><td>{room.name}</td><td>{room.morningTeacher}</td><td>{room.afternoonTeacher}</td><td>{room.capacity}</td><td>{room.isRosetta ? <span className="reception-rosetta-badge">Rosetta</span> : 'Clases'}</td><td className="reception-row-actions"><button type="button" onClick={() => editRoom(room)}>Editar</button><button type="button" className="danger" onClick={() => setPendingRoomDelete(room)}>Eliminar</button></td></tr>)}
+            {loading ? <p className="reception-empty">Cargando salones...</p> : rooms.length === 0 ? <p className="reception-empty">No hay salones registrados.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Salón</th><th>Maestro</th><th>Aforo</th><th>Tipo</th><th>Acciones</th></tr></thead><tbody>
+              {rooms.map((room) => <tr key={room.id}><td>{room.name}</td><td>{room.teacher}</td><td>{room.capacity}</td><td>{room.isRosetta ? <span className="reception-rosetta-badge">Rosetta</span> : 'Clases'}</td><td className="reception-row-actions"><button type="button" onClick={() => editRoom(room)}>Editar</button><button type="button" className="danger" onClick={() => setPendingRoomDelete(room)}>Eliminar</button></td></tr>)}
             </tbody></table></div>}
           </section>
           <form className="reception-student-form" onSubmit={saveRoom}>
             <h2>{editingRoomId ? 'Editar salón' : 'Registrar salón'}</h2>
             <label htmlFor="room-name">Nombre<input id="room-name" value={roomForm.name} onChange={(event) => setRoomForm({ ...roomForm, name: event.target.value })} required /></label>
-            <label htmlFor="room-morning">Profesor turno mañana<input id="room-morning" value={roomForm.morningTeacher} onChange={(event) => setRoomForm({ ...roomForm, morningTeacher: event.target.value })} required /></label>
-            <label htmlFor="room-afternoon">Profesor turno tarde<input id="room-afternoon" value={roomForm.afternoonTeacher} onChange={(event) => setRoomForm({ ...roomForm, afternoonTeacher: event.target.value })} required /></label>
+            <label htmlFor="room-teacher">Maestro<input id="room-teacher" maxLength="100" value={roomForm.teacher} onChange={(event) => setRoomForm({ ...roomForm, teacher: event.target.value })} required /></label>
             <label htmlFor="room-capacity">{roomForm.isRosetta ? 'Lugares de Rosetta por hora' : 'Aforo máximo'}<input id="room-capacity" type="number" min="1" value={roomForm.capacity} onChange={(event) => setRoomForm({ ...roomForm, capacity: event.target.value })} required /></label>
             <label className="reception-checkbox" htmlFor="room-rosetta"><input id="room-rosetta" type="checkbox" checked={roomForm.isRosetta} onChange={(event) => setRoomForm({ ...roomForm, isRosetta: event.target.checked })} /> Es el salón de Rosetta</label>
             <button type="submit" disabled={saving}>{saving ? 'Guardando...' : editingRoomId ? 'Guardar cambios' : 'Registrar salón'}</button>
@@ -363,6 +376,7 @@ export default function Reception() {
         </div> : tab === 'closures' ? <ClosedDaysPanel token={token} /> : null}
       </section>
 
+      {formAlert && <div className="reception-dialog-backdrop"><section className="reception-dialog reception-dialog-alert" role="alertdialog" aria-modal="true" aria-labelledby="form-alert-heading" aria-describedby="form-alert-text" onKeyDown={(event) => { if (event.key === 'Escape') closeFormAlert() }}><h2 id="form-alert-heading"><span aria-hidden="true">⚠️</span> {formAlert.title}</h2><p id="form-alert-text">{formAlert.message}</p><div><button type="button" autoFocus onClick={closeFormAlert}>Entendido</button></div></section></div>}
       {pendingDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-heading"><h2 id="delete-heading">Eliminar estudiante</h2><p>Se eliminará a {pendingDelete.name} y sus reservas asociadas.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteStudent}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingDelete(null)}>Cancelar</button></div></section></div>}
       {pendingPasswordReset && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-password-heading"><h2 id="reset-password-heading">Restablecer contraseña</h2><p>Se generará una contraseña temporal nueva para {pendingPasswordReset.name}. La contraseña actual dejará de funcionar.</p><div><button type="button" disabled={saving} onClick={resetStudentPassword}>{saving ? 'Restableciendo...' : 'Restablecer contraseña'}</button><button type="button" disabled={saving} onClick={() => setPendingPasswordReset(null)}>Cancelar</button></div></section></div>}
       {pendingRoomDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-room-heading"><h2 id="delete-room-heading">Eliminar salón</h2><p>¿Eliminar {pendingRoomDelete.name}? Si tiene reservas anteriores, se conserva su historial y el salón deja de aparecer.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteRoom}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingRoomDelete(null)}>Cancelar</button></div></section></div>}

@@ -372,3 +372,13 @@ body:has(.reception-workspace) {
 .reception-workspace input.is-invalid { border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .15); }
 .reception-field-error { margin: -6px 0 0; color: #b91c1c; font-size: .8rem; font-weight: 700; }
 .reception-workspace .reception-dialog.reception-dialog-alert div button:only-child { border-color: #0052cc; color: #fff; background: #0052cc; }
+
+/* Filtro de estudiantes (nivel y orden) */
+.reception-workspace .reception-filter { display: grid; gap: 8px; min-width: 150px; color: #475569; font-size: .76rem; font-weight: 700; }
+.reception-workspace .reception-filter select { box-sizing: border-box; min-height: 44px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 10px; color: #0f172a; background: #fff; font: inherit; font-size: .85rem; font-weight: 600; }
+.reception-workspace .reception-filter select:focus-visible { outline: 3px solid rgba(37, 99, 235, .3); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .reception-workspace .reception-toolbar .reception-search { flex: 1 1 100%; min-width: 0; }
+  .reception-workspace .reception-toolbar .reception-filter { flex: 1 1 calc(50% - 7px); min-width: 0; }
+  .reception-workspace .reception-toolbar .reception-filter select { width: 100%; min-width: 0; }
+}

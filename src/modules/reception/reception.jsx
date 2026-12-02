@@ -31,6 +31,8 @@ export default function Reception() {
   const [rooms, setRooms] = useState([])
   const [date, setDate] = useState(todayKey)
   const [query, setQuery] = useState('')
+  const [levelFilter, setLevelFilter] = useState('')
+  const [studentSort, setStudentSort] = useState('matricula')
   const [reservationHour, setReservationHour] = useState('')
   const [reservationStatus, setReservationStatus] = useState('')
   const [form, setForm] = useState(emptyForm)
@@ -92,9 +94,29 @@ export default function Reception() {
     }
   }, [token, date, reservationStatus, loadStudents, loadReservations, loadRooms])
 
-  const filteredStudents = students.filter((student) => (
-    `${student.name} ${student.matricula}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  ))
+  // Búsqueda + filtro por nivel + orden (matrícula, nombre o contratos más próximos a vencer).
+  const today = todayKey()
+  const compareByExpiry = (a, b) => {
+    const endA = a.contract?.endDate || ''
+    const endB = b.contract?.endDate || ''
+    // Primero los vigentes que vencen antes; después los ya vencidos (el más reciente primero); al final los que no tienen contrato.
+    const groupOf = (end) => (!end ? 2 : end < today ? 1 : 0)
+    const groupA = groupOf(endA)
+    const groupB = groupOf(endB)
+    if (groupA !== groupB) return groupA - groupB
+    if (groupA === 0) return endA.localeCompare(endB)
+    if (groupA === 1) return endB.localeCompare(endA)
+    return 0
+  }
+  const studentComparators = {
+    matricula: (a, b) => String(a.matricula).localeCompare(String(b.matricula), 'es', { numeric: true }),
+    nombre: (a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }),
+    vencimiento: (a, b) => compareByExpiry(a, b) || String(a.matricula).localeCompare(String(b.matricula), 'es', { numeric: true }),
+  }
+  const filteredStudents = students
+    .filter((student) => `${student.name} ${student.matricula}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    .filter((student) => !levelFilter || (levelFilter === 'none' ? !student.level : student.level === levelFilter))
+    .sort(studentComparators[studentSort])
   const reservationHours = [...new Set(reservations.map((reservation) => reservation.startTime))].sort()
   const filteredReservations = reservations.filter((reservation) => (
     `${reservation.student} ${reservation.studentId}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
@@ -295,6 +317,22 @@ export default function Reception() {
       <section className="reception-panel">
         {tab !== 'closures' && <div className="reception-toolbar">
           <label className="reception-search">Buscar<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nombre o matrícula" /></label>
+          {tab === 'students' && <>
+            <label className="reception-filter" htmlFor="student-level-filter">Nivel
+              <select id="student-level-filter" value={levelFilter} onChange={(event) => setLevelFilter(event.target.value)}>
+                <option value="">Todos</option>
+                {LEVELS.map((level) => <option key={level.code} value={level.code}>{level.code} — {level.name}</option>)}
+                <option value="none">Sin nivel</option>
+              </select>
+            </label>
+            <label className="reception-filter" htmlFor="student-sort">Ordenar por
+              <select id="student-sort" value={studentSort} onChange={(event) => setStudentSort(event.target.value)}>
+                <option value="matricula">Matrícula</option>
+                <option value="nombre">Nombre (A-Z)</option>
+                <option value="vencimiento">Vencimiento más próximo</option>
+              </select>
+            </label>
+          </>}
           {tab === 'reservations' && <>
             <label className="reception-date">Fecha<input type="date" value={date} onChange={(event) => { setDate(event.target.value); setReservationHour('') }} /></label>
             <label>Estado<select value={reservationStatus} onChange={(event) => { setReservationStatus(event.target.value); setReservationHour('') }}><option value="">Sin cancelar</option><option value="Confirmada">Pendiente</option><option value="Cancelada">Cancelada</option><option value="Completada">Asistió</option></select></label>
@@ -304,7 +342,7 @@ export default function Reception() {
 
         {tab === 'students' ? <div className="reception-management-grid">
           <section className="reception-list-section">
-            <div className="reception-section-heading"><h2>Estudiantes registrados</h2><span>{filteredStudents.length} resultados</span></div>
+            <div className="reception-section-heading"><h2>Estudiantes registrados</h2><span>{filteredStudents.length} {filteredStudents.length === 1 ? 'resultado' : 'resultados'}{levelFilter || query.trim() ? ` de ${students.length}` : ''}</span></div>
             {loading ? <p className="reception-empty">Cargando estudiantes...</p> : filteredStudents.length === 0 ? <p className="reception-empty">No hay estudiantes que coincidan con la búsqueda.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Matrícula</th><th>Nombre completo</th><th>Nivel</th><th>Contrato</th><th>Vencimiento</th><th>Rosetta</th><th>Reservas activas</th><th>Acciones</th></tr></thead><tbody>
               {filteredStudents.map((student) => <tr key={student.id}>
                 <td>{student.matricula}</td><td>{student.name}</td>

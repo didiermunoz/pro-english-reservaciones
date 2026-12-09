@@ -135,8 +135,9 @@ export default function ReceptionTvView({ onTokenIssued }) {
   return (
     <main className={`tvs-page${isFullscreen ? ' is-fullscreen' : ''}`}>
       <header className="tvs-header">
+        <img className="tvs-logo" src="/pwa-512x512.png" alt="Pro English Academy" />
         <div className="tvs-title">
-          <span className="tvs-eyebrow">PRO ENGLISH ACADEMY · ¿A QUÉ SALÓN VOY?</span>
+          <span className="tvs-eyebrow">PRO ENGLISH ACADEMY SUR · ¿A QUÉ SALÓN VOY?</span>
           <h1>{summary.hour ? <>Clase de las <strong>{formatHour(summary.hour)}</strong></> : summary.closure ? 'Academia cerrada' : 'Sin clases'}</h1>
           <p>{displayDate(date)}{summary.hour && !summary.isCurrentHour && date === getTodayKey() && !selectedHour ? ' · Próxima clase' : ''}</p>
         </div>
@@ -157,6 +158,7 @@ export default function ReceptionTvView({ onTokenIssued }) {
       {error && <p className="tvs-error" role="alert">{error}</p>}
       {rooms.length === 0 ? (
         <section className="tvs-empty">
+          <img className="tvs-empty-logo" src="/pwa-512x512.png" alt="" aria-hidden="true" />
           <strong>{summary.closure?.type === 'Cerrado' || (summary.closure && !summary.hour) ? 'Hoy la academia está cerrada' : summary.hour ? `Aún no hay salones asignados para las ${formatHour(summary.hour)}` : 'No hay clases este día'}</strong>
           <span>{summary.closure?.reason || 'Si tienes clase, pregunta en recepción.'}</span>
         </section>

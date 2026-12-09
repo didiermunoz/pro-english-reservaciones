@@ -147,7 +147,7 @@ async function authenticate(req, res, next) {
   } catch {
     return sendError(res, 401, 'Sesión inválida o expirada.', 'AUTH_INVALID')
   }
-  if (!['student', 'reception', 'tv'].includes(payload.role) || !Number.isInteger(payload.userId)) return sendError(res, 401, 'Sesión inválida o expirada.', 'AUTH_INVALID')
+  if (!['student', 'reception', 'monitor', 'tv'].includes(payload.role) || !Number.isInteger(payload.userId)) return sendError(res, 401, 'Sesión inválida o expirada.', 'AUTH_INVALID')
   // Los tokens de TV pertenecen a la cuenta de recepción que los generó.
   const [rows] = payload.role === 'student'
     ? await pool.query('SELECT password FROM estudiantes WHERE id = ?', [payload.userId])
@@ -159,6 +159,7 @@ async function authenticate(req, res, next) {
 
 function requireRole(role) {
   return (req, res, next) => {
+    if (req.auth?.role === 'monitor' && role === 'reception') return sendError(res, 403, 'Tu cuenta es de solo consulta: no puede hacer cambios.', 'READ_ONLY')
     if (req.auth?.role !== role) return sendError(res, 403, role === 'reception' ? 'No tienes permisos de Recepción para acceder a este módulo.' : 'No tienes permisos para acceder a este recurso.', 'FORBIDDEN')
     next()
   }
@@ -179,7 +180,10 @@ async function requireStudentReady(req, res, next) {
   next()
 }
 
-const ROSETTA_USED_SQL = `(SELECT COUNT(*) FROM reservas rr WHERE rr.estudiante_id = e.id AND rr.tipo = 'Rosetta' AND rr.estado IN ('Confirmada', 'Completada'))`
+// Estados que cuentan como hora usada: reservada, asistió o no asistió (la hora no se devuelve si el alumno falta).
+const USED_STATUSES_SQL = "('Confirmada', 'Completada', 'No asistio')"
+const RESERVATION_STATUSES = ['Confirmada', 'Cancelada', 'Completada', 'No asistio']
+const ROSETTA_USED_SQL = `(SELECT COUNT(*) FROM reservas rr WHERE rr.estudiante_id = e.id AND rr.tipo = 'Rosetta' AND rr.estado IN ${USED_STATUSES_SQL})`
 function serializeRosetta(row) {
   const plan = ROSETTA_PLANS.includes(row.rosetta_plan) ? row.rosetta_plan : 'ninguno'
   const usedHours = Number(row.rosetta_usadas || 0)
@@ -244,9 +248,11 @@ async function getStudentReservations(studentId) {
   }))
 }
 
+// Cuentas del login de recepción: 'recepcion' (todo) o 'monitor' (solo puede consultar).
+const staffRole = (rol) => (rol === 'monitor' ? 'monitor' : 'reception')
 async function getStaff(userId) {
-  const [rows] = await pool.query('SELECT id, nombre, usuario FROM recepcion WHERE id = ?', [userId])
-  return rows[0] ? { id: rows[0].id, name: rows[0].nombre, username: rows[0].usuario, role: 'reception' } : null
+  const [rows] = await pool.query('SELECT id, nombre, usuario, rol FROM recepcion WHERE id = ?', [userId])
+  return rows[0] ? { id: rows[0].id, name: rows[0].nombre, username: rows[0].usuario, role: staffRole(rows[0].rol), readOnly: rows[0].rol === 'monitor' } : null
 }
 
 function isValidDateKey(value) {
@@ -305,12 +311,15 @@ async function ensureDemoSetup(studentId) {
 // Verifica que la base de datos tenga todas las migraciones. Si falta algo, lo dice claro en la terminal y en /api/health.
 const REQUIRED_SCHEMA = [
   ['estudiantes', 'rosetta_plan'], ['salones', 'es_rosetta'], ['salones', 'activo'], ['reservas', 'tipo'],
-  ['bloques_diarios_salon', 'tipo_clase'], ['alumnos_bloque_diario', 'bloque_id'], ['dias_cerrados', 'fecha'],
+  ['bloques_diarios_salon', 'tipo_clase'], ['alumnos_bloque_diario', 'bloque_id'], ['dias_cerrados', 'fecha'], ['recepcion', 'rol'],
 ]
 async function getMissingSchema() {
   const [rows] = await pool.query('SELECT table_name AS tableName, column_name AS columnName FROM information_schema.columns WHERE table_schema = DATABASE()')
   const existing = new Set(rows.map((row) => `${row.tableName}.${row.columnName}`))
-  return REQUIRED_SCHEMA.map(([table, column]) => `${table}.${column}`).filter((key) => !existing.has(key))
+  const missing = REQUIRED_SCHEMA.map(([table, column]) => `${table}.${column}`).filter((key) => !existing.has(key))
+  const [statusRows] = await pool.query("SELECT column_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'reservas' AND column_name = 'estado'")
+  if (statusRows[0] && !String(statusRows[0].type).includes('No asistio')) missing.push("reservas.estado ('No asistio')")
+  return missing
 }
 
 app.get('/api/health', asyncRoute(async (_req, res) => {
@@ -337,12 +346,13 @@ app.post('/api/auth/login', loginLimiter, asyncRoute(async (req, res) => {
   if (!['student', 'reception'].includes(role)) return sendError(res, 400, 'Tipo de acceso inválido.', 'INVALID_ROLE')
 
   if (role === 'reception') {
-    const [rows] = await pool.query('SELECT id, nombre, usuario, password FROM recepcion WHERE usuario = ? LIMIT 1', [matricula.trim()])
+    const [rows] = await pool.query('SELECT id, nombre, usuario, password, rol FROM recepcion WHERE usuario = ? LIMIT 1', [matricula.trim()])
     const staff = rows[0]
     const validPassword = await bcrypt.compare(password, staff?.password || DUMMY_PASSWORD_HASH)
     if (!staff || !validPassword) return sendError(res, 401, 'Usuario o contraseña incorrectos.', 'INVALID_CREDENTIALS')
-    const user = { id: staff.id, name: staff.nombre, username: staff.usuario, role: 'reception' }
-    return res.json({ token: signToken(staff.id, 'reception', staff.password, '8h'), user })
+    const role = staffRole(staff.rol)
+    const user = { id: staff.id, name: staff.nombre, username: staff.usuario, role, readOnly: role === 'monitor' }
+    return res.json({ token: signToken(staff.id, role, staff.password, '8h'), user })
   }
 
   const [rows] = await pool.query('SELECT id, matricula, nombre_completo, password, debe_cambiar_password FROM estudiantes WHERE matricula = ? LIMIT 1', [matricula.trim()])
@@ -357,8 +367,8 @@ app.post('/api/auth/login', loginLimiter, asyncRoute(async (req, res) => {
 }))
 
 app.get('/api/auth/me', authenticate, asyncRoute(async (req, res) => {
-  if (!['student', 'reception'].includes(req.auth.role)) return sendError(res, 403, 'No tienes permisos para acceder a este recurso.', 'FORBIDDEN')
-  if (req.auth.role === 'reception') {
+  if (!['student', 'reception', 'monitor'].includes(req.auth.role)) return sendError(res, 403, 'No tienes permisos para acceder a este recurso.', 'FORBIDDEN')
+  if (req.auth.role === 'reception' || req.auth.role === 'monitor') {
     const user = await getStaff(req.auth.userId)
     if (!user) return sendError(res, 401, 'La cuenta ya no está disponible.', 'ACCOUNT_NOT_FOUND')
     return res.json({ user })
@@ -485,7 +495,7 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
       requireContractValidFor(student, dateKey)
       if (!isRosetta || rosettaCountsWeekly(rosettaPlan)) {
         const [countRows] = await connection.query(
-          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ('Confirmada', 'Completada')
+          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ${USED_STATUSES_SQL}
            AND YEARWEEK(fecha, 3) = YEARWEEK(?, 3) AND (tipo = 'Clase' OR ?)`,
           [req.auth.userId, dateKey, rosettaCountsWeekly(rosettaPlan)],
         )
@@ -493,7 +503,7 @@ app.post('/api/reservations', authenticate, requireStudentReady, asyncRoute(asyn
       }
       if (isRosetta && rosettaPlan === 'paquete') {
         const [rosettaRows] = await connection.query(
-          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND tipo = 'Rosetta' AND estado IN ('Confirmada', 'Completada')`,
+          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND tipo = 'Rosetta' AND estado IN ${USED_STATUSES_SQL}`,
           [req.auth.userId],
         )
         if (Number(rosettaRows[0].total) >= Number(students[0].rosetta_horas_total)) throw Object.assign(new Error(`Ya usaste tus ${students[0].rosetta_horas_total} horas de Rosetta.`), { status: 409 })
@@ -553,7 +563,7 @@ app.patch('/api/reservations/:id', authenticate, requireStudentReady, asyncRoute
     const [current] = await connection.query("SELECT id FROM reservas WHERE id = ? AND estudiante_id = ? AND estado = 'Confirmada' AND tipo = 'Clase'", [req.params.id, req.auth.userId])
     if (!current[0]) throw Object.assign(new Error('Reserva no encontrada.'), { status: 404 })
     const [weekCount] = await connection.query(
-      `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ('Confirmada', 'Completada')
+      `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ${USED_STATUSES_SQL}
        AND YEARWEEK(fecha, 3) = YEARWEEK(?, 3) AND id <> ? AND (tipo = 'Clase' OR ?)`,
       [req.auth.userId, dateKey, req.params.id, rosettaCountsWeekly(students[0].rosetta_plan)],
     )
@@ -623,7 +633,7 @@ app.delete('/api/reservations', authenticate, requireStudentReady, asyncRoute(as
   res.json({ reservations: await getStudentReservations(req.auth.userId) })
 }))
 
-app.get('/api/reception/students', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
+app.get('/api/reception/students', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (_req, res) => {
   const [rows] = await pool.query(
     `SELECT e.id, e.matricula, e.nombre_completo, e.nivel, e.debe_cambiar_password,
       e.rosetta_plan, e.rosetta_horas_total, ${ROSETTA_USED_SQL} AS rosetta_usadas,
@@ -639,7 +649,7 @@ app.get('/api/reception/students', authenticate, requireRole('reception'), async
 
 // Un salón tiene un solo maestro (se guarda igual en las columnas de mañana y tarde).
 const serializeRoom = (room) => ({ ...room, teacher: room.morningTeacher || room.afternoonTeacher || '', isRosetta: Boolean(room.isRosetta) })
-app.get('/api/reception/rooms', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
+app.get('/api/reception/rooms', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (_req, res) => {
   const [rows] = await pool.query(
     'SELECT id, nombre_salon AS name, profesor_manana AS morningTeacher, profesor_tarde AS afternoonTeacher, capacidad_maxima AS capacity, es_rosetta AS isRosetta FROM salones WHERE activo = TRUE ORDER BY nombre_salon',
   )
@@ -738,12 +748,12 @@ async function getRosettaRooms(date, hour) {
   })
 }
 
-app.get('/api/reception/class-hours', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+app.get('/api/reception/class-hours', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (req, res) => {
   const date = requireDateKey(String(req.query.date || ''))
   const { hours, closure } = await getOpenHours(date)
   res.json({ date, hours: hours ? Array.from({ length: hours.endHour - hours.startHour }, (_, index) => hours.startHour + index) : [], closure })
 }))
-app.get('/api/reception/hourly-room-assignments', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+app.get('/api/reception/hourly-room-assignments', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (req, res) => {
   const date = requireDateKey(String(req.query.date || ''))
   const hour = await requireClassHour(date, req.query.hour)
   const [rooms, reserved, rosettaRooms] = await Promise.all([
@@ -842,7 +852,7 @@ app.put('/api/reception/hourly-room-assignments/:date/:hour', authenticate, requ
   }
   res.json({ message: `Asignación de las ${toHourLabel(hour)} guardada.` })
 }))
-app.post('/api/reception/tv-token', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+app.post('/api/reception/tv-token', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (req, res) => {
   const [rows] = await pool.query('SELECT password FROM recepcion WHERE id = ?', [req.auth.userId])
   const token = signToken(req.auth.userId, 'tv', rows[0].password, '16h')
   res.json({ token })
@@ -851,7 +861,7 @@ app.post('/api/reception/tv-token', authenticate, requireRole('reception'), asyn
 // Pantalla TV: una hora a la vez. Sin ?hour, muestra la hora actual y desde el minuto 40 cambia a la siguiente,
 // para que los alumnos que llegan antes vean a qué salón ir.
 const TV_NEXT_HOUR_FROM_MINUTE = 40
-app.get('/api/reception/daily-room-assignments/tv', authenticate, requireAnyRole(['reception', 'tv']), asyncRoute(async (req, res) => {
+app.get('/api/reception/daily-room-assignments/tv', authenticate, requireAnyRole(['reception', 'monitor', 'tv']), asyncRoute(async (req, res) => {
   const date = requireDateKey(String(req.query.date || ''))
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -945,7 +955,7 @@ const todayKeyMx = () => {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
-app.get('/api/reception/closures', authenticate, requireRole('reception'), asyncRoute(async (_req, res) => {
+app.get('/api/reception/closures', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (_req, res) => {
   const [rows] = await pool.query(
     `SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS date, tipo AS type, hora_cierre AS closeHour, motivo AS reason
      FROM dias_cerrados WHERE fecha >= ? ORDER BY fecha`,
@@ -1142,11 +1152,10 @@ app.delete('/api/reception/students/:id', authenticate, requireRole('reception')
   }
 }))
 
-app.get('/api/reception/reservations', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+app.get('/api/reception/reservations', authenticate, requireAnyRole(['reception', 'monitor']), asyncRoute(async (req, res) => {
   const date = String(req.query.date || '').trim()
   const status = String(req.query.status || '').trim()
-  const allowedStatuses = ['Confirmada', 'Cancelada', 'Completada']
-  if (status && !allowedStatuses.includes(status)) return sendError(res, 400, 'Estado de reserva inválido.', 'INVALID_STATUS')
+  if (status && !RESERVATION_STATUSES.includes(status)) return sendError(res, 400, 'Estado de reserva inválido.', 'INVALID_STATUS')
   const params = []
   let where = status ? 'WHERE r.estado = ?' : "WHERE r.estado <> 'Cancelada'"
   if (status) params.push(status)
@@ -1167,8 +1176,7 @@ app.get('/api/reception/reservations', authenticate, requireRole('reception'), a
 }))
 
 app.patch('/api/reception/reservations/:id', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
-  const allowedStatuses = ['Confirmada', 'Cancelada', 'Completada']
-  if (!allowedStatuses.includes(req.body.status)) return sendError(res, 400, 'Estado de reserva inválido.', 'INVALID_STATUS')
+  if (!RESERVATION_STATUSES.includes(req.body.status)) return sendError(res, 400, 'Estado de reserva inválido.', 'INVALID_STATUS')
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
@@ -1178,13 +1186,13 @@ app.patch('/api/reception/reservations/:id', authenticate, requireRole('receptio
     )
     const reservation = reservations[0]
     if (!reservation) throw Object.assign(new Error('Reserva no encontrada.'), { status: 404 })
-    if (req.body.status === 'Confirmada' && reservation.estado === 'Cancelada') {
+    if (req.body.status !== 'Cancelada' && reservation.estado === 'Cancelada') {
       const [students] = await connection.query('SELECT id, rosetta_plan, rosetta_horas_total FROM estudiantes WHERE id = ? FOR UPDATE', [reservation.estudiante_id])
       if (!students[0]) throw Object.assign(new Error('Estudiante no encontrado.'), { status: 404 })
       const plan = students[0].rosetta_plan
       if (reservation.tipo === 'Rosetta' && plan === 'paquete') {
         const [rosettaRows] = await connection.query(
-          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND tipo = 'Rosetta' AND estado IN ('Confirmada', 'Completada')`,
+          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND tipo = 'Rosetta' AND estado IN ${USED_STATUSES_SQL}`,
           [reservation.estudiante_id],
         )
         if (Number(rosettaRows[0].total) >= Number(students[0].rosetta_horas_total)) {
@@ -1197,7 +1205,7 @@ app.patch('/api/reception/reservations/:id', authenticate, requireRole('receptio
         )
         if (!contracts[0]?.horas_semanales) throw Object.assign(new Error('No hay un contrato activo con horas disponibles.'), { status: 409 })
         const [weekCount] = await connection.query(
-          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ('Confirmada', 'Completada')
+          `SELECT COUNT(*) AS total FROM reservas WHERE estudiante_id = ? AND estado IN ${USED_STATUSES_SQL}
            AND YEARWEEK(fecha, 3) = YEARWEEK(?, 3) AND (tipo = 'Clase' OR ?)`,
           [reservation.estudiante_id, reservation.fecha, rosettaCountsWeekly(plan)],
         )

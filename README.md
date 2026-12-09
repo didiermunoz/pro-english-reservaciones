@@ -50,6 +50,18 @@ El login solicita tipo de cuenta, identificador y contraseña. El servidor compa
 
 ## Actualizar la base de datos
 `database/actualizar-base.sql` aplica todas las migraciones que falten (Rosetta, asignación por hora, tipo de clase, días cerrados y salones ocultos). Se puede ejecutar las veces que sea en MySQL Workbench con root: lo que ya existe no se toca. Al iniciar, la API avisa en la terminal (y `GET /api/health` responde 503 con la lista) si a la base le falta algo.
+## Cuenta monitor (solo consulta)
+
+Una cuenta de la tabla `recepcion` con `rol = 'monitor'` entra por el login de recepción y puede navegar por todo (estudiantes, reservas, salones, días cerrados, asignación y pantalla TV), pero no puede modificar nada: la interfaz oculta los formularios y botones, y la API responde 403 a cualquier cambio. Para crear una, ejecuta en Workbench (con el hash bcrypt de la contraseña):
+
+```sql
+INSERT INTO recepcion (nombre, usuario, password, rol) VALUES ('Monitor', 'monitor', '<hash bcrypt>', 'monitor');
+```
+
+## Estado «No asistió»
+
+En Reservas, cada reserva puede marcarse como *Pendiente*, *Asistió*, *No asistió* o *Cancelada*. «No asistió» cuenta como hora usada (no se le devuelve al alumno) y aparece en su historial.
+
 ## Días cerrados
 En **Recepción → Días cerrados** se marca un día como *Cerrado todo el día* (festivo) o *Cierra más temprano* (con la hora a la que terminan las clases). Ese día los alumnos no pueden reservar (o solo hasta esa hora), la asignación de salones solo ofrece las horas abiertas y la pantalla TV avisa que la academia está cerrada. Si ya había reservas en ese horario, recepción debe confirmar y se cancelan.
 Al eliminar un salón que tiene historial de reservas, el salón se oculta (deja de aparecer y de recibir alumnos) y el historial se conserva.

@@ -22,7 +22,7 @@ const classHoursFor = (dateKey) => {
 const hourLabel = (hour) => `${String(hour).padStart(2, '0')}:00`
 const emptyForm = { date: '', type: 'Cerrado', closeHour: '', reason: '' }
 
-export default function ClosedDaysPanel({ token }) {
+export default function ClosedDaysPanel({ token, readOnly = false }) {
   const [closures, setClosures] = useState([])
   const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(true)
@@ -109,23 +109,23 @@ export default function ClosedDaysPanel({ token }) {
   }
 
   return (
-    <div className="reception-management-grid closed-days">
+    <div className={`reception-management-grid closed-days${readOnly ? ' is-readonly' : ''}`}>
       <section className="reception-list-section">
         <div className="reception-section-heading"><h2>Días cerrados y cierres temprano</h2><span>{closures.length} próximos</span></div>
         <p className="closed-days-help">Esos días los alumnos no pueden reservar (o solo hasta la hora de cierre) y la pantalla TV avisa que la academia está cerrada.</p>
         {notice && <p className="reception-notice" role="status">{notice}</p>}
-        {loading ? <p className="reception-empty">Cargando...</p> : closures.length === 0 ? <p className="reception-empty">No hay días cerrados próximos.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Horario</th><th>Motivo</th><th>Acciones</th></tr></thead><tbody>
+        {loading ? <p className="reception-empty">Cargando...</p> : closures.length === 0 ? <p className="reception-empty">No hay días cerrados próximos.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Horario</th><th>Motivo</th>{!readOnly && <th>Acciones</th>}</tr></thead><tbody>
           {closures.map((closure) => <tr key={closure.date}>
             <td>{longDate(closure.date)}</td>
             <td><span className={`closed-days-badge${closure.type === 'Cerrado' ? ' is-closed' : ''}`}>{closure.type === 'Cerrado' ? 'Cerrado' : 'Cierra temprano'}</span></td>
             <td>{closure.type === 'Cerrado' ? 'Sin clases' : `Clases hasta las ${hourLabel(closure.closeHour)}`}</td>
             <td>{closure.reason || '—'}</td>
-            <td className="reception-row-actions"><button type="button" className="danger" disabled={saving} onClick={() => setPendingRemove(closure)}>Quitar</button></td>
+            {!readOnly && <td className="reception-row-actions"><button type="button" className="danger" disabled={saving} onClick={() => setPendingRemove(closure)}>Quitar</button></td>}
           </tr>)}
         </tbody></table></div>}
       </section>
 
-      <form className="reception-student-form" onSubmit={save}>
+      {!readOnly && <form className="reception-student-form" onSubmit={save}>
         <h2>Marcar un día</h2>
         <label htmlFor="closure-date">Fecha<input id="closure-date" type="date" min={todayKey()} value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value, closeHour: '' })} required /></label>
         {form.date && !hours && <p className="closed-days-warning">Ese día es domingo: ya no hay clases.</p>}
@@ -144,7 +144,7 @@ export default function ClosedDaysPanel({ token }) {
         <label htmlFor="closure-reason">Motivo (opcional)<input id="closure-reason" maxLength="120" value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} placeholder="Ej. Navidad, junta de maestros" /></label>
         <p>Si ya hay alumnos con clase reservada en ese horario, se te pedirá confirmar antes de cancelar sus reservas.</p>
         <button type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar día'}</button>
-      </form>
+      </form>}
 
       {pendingCancelConfirm && <div className="reception-dialog-backdrop"><section className="reception-dialog reception-dialog-alert" role="alertdialog" aria-modal="true" aria-labelledby="closure-confirm-heading" aria-describedby="closure-confirm-text" onKeyDown={(event) => { if (event.key === 'Escape') keepReservations() }}>
         <h2 id="closure-confirm-heading"><span aria-hidden="true">⚠️</span> Hay alumnos con clase ese día</h2>

@@ -14,6 +14,7 @@ const todayKey = () => {
 }
 
 const emptyForm = { matricula: '', name: '', level: '', modality: '', contractEnd: '', weeklyHours: 6, rosetta: '', rosettaPlan: '', rosettaTotalHours: 24 }
+const STATUS_LABELS = { Confirmada: 'Pendiente', Completada: 'Asistió', 'No asistio': 'No asistió', Cancelada: 'Cancelada' }
 const emptyRoomForm = { name: '', teacher: '', capacity: 10, isRosetta: false }
 const ROSETTA_PLAN_LABELS = { ilimitado: 'Ilimitado (usa horas semanales)', paquete: 'Paquete de horas', ninguno: 'No toma Rosetta' }
 const formatRosetta = (rosetta) => {
@@ -25,6 +26,8 @@ const formatRosetta = (rosetta) => {
 export default function Reception() {
   const navigate = useNavigate()
   const { token, user, logout } = useStudent()
+  // Cuenta "monitor": puede navegar y consultar todo, pero no modificar nada.
+  const readOnly = user?.role === 'monitor'
   const [tab, setTab] = useState('students')
   const [students, setStudents] = useState([])
   const [reservations, setReservations] = useState([])
@@ -300,10 +303,11 @@ export default function Reception() {
   return (
     <main className="reception-workspace">
       <header className="reception-header">
-        <div><p className="eyebrow">GESTIÓN ACADÉMICA</p><h1>Recepción</h1><p>Sesión: {user.name}</p></div>
+        <div><p className="eyebrow">GESTIÓN ACADÉMICA</p><h1>Recepción</h1><p>Sesión: {user.name}{readOnly && <span className="reception-readonly-badge">Solo consulta</span>}</p></div>
         <button type="button" className="reception-logout" onClick={handleLogout}>Cerrar sesión</button>
       </header>
 
+      {readOnly && <p className="reception-readonly-banner" role="status"><span aria-hidden="true">👁️</span> Estás en modo <strong>solo consulta</strong>: puedes revisar toda la información, pero no hacer cambios.</p>}
       <nav className="reception-tabs" aria-label="Módulos de recepción">
         <button className={tab === 'students' ? 'active' : ''} type="button" onClick={() => setTab('students')}>Estudiantes <span>{students.length}</span></button>
         <button className={tab === 'reservations' ? 'active' : ''} type="button" onClick={() => setTab('reservations')}>Reservas <span>{reservations.length}</span></button>
@@ -335,15 +339,15 @@ export default function Reception() {
           </>}
           {tab === 'reservations' && <>
             <label className="reception-date">Fecha<input type="date" value={date} onChange={(event) => { setDate(event.target.value); setReservationHour('') }} /></label>
-            <label>Estado<select value={reservationStatus} onChange={(event) => { setReservationStatus(event.target.value); setReservationHour('') }}><option value="">Sin cancelar</option><option value="Confirmada">Pendiente</option><option value="Cancelada">Cancelada</option><option value="Completada">Asistió</option></select></label>
+            <label>Estado<select value={reservationStatus} onChange={(event) => { setReservationStatus(event.target.value); setReservationHour('') }}><option value="">Sin cancelar</option><option value="Confirmada">Pendiente</option><option value="Cancelada">Cancelada</option><option value="Completada">Asistió</option><option value="No asistio">No asistió</option></select></label>
           </>}
           <button type="button" className="reception-refresh" disabled={loading} onClick={() => { setLoading(true); setNotice(''); reload() }}>{loading ? 'Consultando...' : 'Actualizar datos'}</button>
         </div>}
 
-        {tab === 'students' ? <div className="reception-management-grid">
+        {tab === 'students' ? <div className={`reception-management-grid${readOnly ? ' is-readonly' : ''}`}>
           <section className="reception-list-section">
             <div className="reception-section-heading"><h2>Estudiantes registrados</h2><span>{filteredStudents.length} {filteredStudents.length === 1 ? 'resultado' : 'resultados'}{levelFilter || query.trim() ? ` de ${students.length}` : ''}</span></div>
-            {loading ? <p className="reception-empty">Cargando estudiantes...</p> : filteredStudents.length === 0 ? <p className="reception-empty">No hay estudiantes que coincidan con la búsqueda.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Matrícula</th><th>Nombre completo</th><th>Nivel</th><th>Contrato</th><th>Vencimiento</th><th>Rosetta</th><th>Reservas activas</th><th>Acciones</th></tr></thead><tbody>
+            {loading ? <p className="reception-empty">Cargando estudiantes...</p> : filteredStudents.length === 0 ? <p className="reception-empty">No hay estudiantes que coincidan con la búsqueda.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Matrícula</th><th>Nombre completo</th><th>Nivel</th><th>Contrato</th><th>Vencimiento</th><th>Rosetta</th><th>Reservas activas</th>{!readOnly && <th>Acciones</th>}</tr></thead><tbody>
               {filteredStudents.map((student) => <tr key={student.id}>
                 <td>{student.matricula}</td><td>{student.name}</td>
                 <td>{student.level ? <><span className="reception-level-badge" data-level={student.level} title={getLevel(student.level)?.name}>{student.level}</span> <small>{getLevel(student.level)?.name}</small></> : 'Sin asignar'}</td>
@@ -355,12 +359,12 @@ export default function Reception() {
                 })() : '—'}</td>
                 <td>{formatRosetta(student.rosetta)}</td>
                 <td>{student.activeReservations}</td>
-                <td className="reception-row-actions"><button type="button" onClick={() => startEdit(student)}>Editar</button><button type="button" onClick={() => { setNotice(''); setTemporaryPassword(''); setPendingPasswordReset(student) }}>Restablecer contraseña</button><button type="button" className="danger" onClick={() => setPendingDelete(student)}>Eliminar</button></td>
+                {!readOnly && <td className="reception-row-actions"><button type="button" onClick={() => startEdit(student)}>Editar</button><button type="button" onClick={() => { setNotice(''); setTemporaryPassword(''); setPendingPasswordReset(student) }}>Restablecer contraseña</button><button type="button" className="danger" onClick={() => setPendingDelete(student)}>Eliminar</button></td>}
               </tr>)}
             </tbody></table></div>}
           </section>
 
-          <form className="reception-student-form" onSubmit={submitStudent}>
+          {!readOnly && <form className="reception-student-form" onSubmit={submitStudent}>
             <h2>{editingId ? 'Editar estudiante' : 'Registrar estudiante'}</h2>
             <label htmlFor="student-matricula">Matrícula<input id="student-matricula" className={duplicateStudent ? 'is-invalid' : undefined} aria-invalid={Boolean(duplicateStudent)} aria-describedby={duplicateStudent ? 'student-matricula-error' : undefined} value={form.matricula} onChange={(event) => setForm({ ...form, matricula: event.target.value })} required /></label>
             {duplicateStudent && <p className="reception-field-error" id="student-matricula-error" role="alert">Esta matrícula ya está registrada a nombre de {duplicateStudent.name}.</p>}
@@ -377,7 +381,7 @@ export default function Reception() {
             {!editingId && <p>Se generará una contraseña temporal segura; se mostrará una sola vez al guardar.</p>}
             <button type="submit" disabled={saving}>{saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Registrar estudiante'}</button>
             {editingId && <button className="secondary" type="button" onClick={resetForm}>Cancelar edición</button>}
-          </form>
+          </form>}
         </div> : tab === 'reservations' ? <section className="reception-list-section">
           <details className="reception-hour-filter">
             <summary>{reservationHour ? `Filtrar por hora · ${reservationHour}` : 'Filtrar por hora'}</summary>
@@ -391,18 +395,18 @@ export default function Reception() {
           <div className="reception-section-heading"><h2>Reservas del {new Date(`${date}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}</h2><span>{filteredReservations.length} resultados</span></div>
           {loading ? <p className="reception-empty">Cargando reservas...</p> : filteredReservations.length === 0 ? <p className="reception-empty">No hay reservas para esta fecha.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Hora</th><th>Estudiante</th><th>Nivel</th><th>Tipo</th><th>Modalidad</th><th>Estado</th><th>Asistencia</th></tr></thead><tbody>
             {filteredReservations.map((reservation) => <tr key={reservation.id}>
-              <td>{reservation.startTime} - {reservation.endTime}</td><td>{reservation.student}<small>{reservation.studentId}</small></td><td>{reservation.level ? <span className="reception-level-badge" data-level={reservation.level} title={getLevel(reservation.level)?.name}>{reservation.level}</span> : '—'}</td><td>{reservation.lesson}</td><td>{reservation.modality}</td><td className={`reservation-status status-${reservation.status.toLowerCase()}`}>{reservation.status}</td>
-              <td><select value={reservation.status} disabled={saving} onChange={(event) => updateReservationStatus(reservation, event.target.value)}><option value="Confirmada">Pendiente</option><option value="Completada">Asistió</option><option value="Cancelada">Cancelada</option></select></td>
+              <td>{reservation.startTime} - {reservation.endTime}</td><td>{reservation.student}<small>{reservation.studentId}</small></td><td>{reservation.level ? <span className="reception-level-badge" data-level={reservation.level} title={getLevel(reservation.level)?.name}>{reservation.level}</span> : '—'}</td><td>{reservation.lesson}</td><td>{reservation.modality}</td><td className={`reservation-status status-${reservation.status.toLowerCase().replace(/\s+/g, '-')}`}>{STATUS_LABELS[reservation.status] || reservation.status}</td>
+              <td>{readOnly ? STATUS_LABELS[reservation.status] || reservation.status : <select value={reservation.status} disabled={saving} onChange={(event) => updateReservationStatus(reservation, event.target.value)}><option value="Confirmada">Pendiente</option><option value="Completada">Asistió</option><option value="No asistio">No asistió</option><option value="Cancelada">Cancelada</option></select>}</td>
             </tr>)}
           </tbody></table></div>}
-        </section> : tab === 'rooms' ? <div className="reception-management-grid">
+        </section> : tab === 'rooms' ? <div className={`reception-management-grid${readOnly ? ' is-readonly' : ''}`}>
           <section className="reception-list-section">
             <div className="reception-section-heading"><h2>Salones registrados</h2><span>{rooms.length} resultados</span></div>
-            {loading ? <p className="reception-empty">Cargando salones...</p> : rooms.length === 0 ? <p className="reception-empty">No hay salones registrados.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Salón</th><th>Maestro</th><th>Aforo</th><th>Tipo</th><th>Acciones</th></tr></thead><tbody>
-              {rooms.map((room) => <tr key={room.id}><td>{room.name}</td><td>{room.teacher}</td><td>{room.capacity}</td><td>{room.isRosetta ? <span className="reception-rosetta-badge">Rosetta</span> : 'Clases'}</td><td className="reception-row-actions"><button type="button" onClick={() => editRoom(room)}>Editar</button><button type="button" className="danger" onClick={() => setPendingRoomDelete(room)}>Eliminar</button></td></tr>)}
+            {loading ? <p className="reception-empty">Cargando salones...</p> : rooms.length === 0 ? <p className="reception-empty">No hay salones registrados.</p> : <div className="reception-table-wrap"><table className="reception-table"><thead><tr><th>Salón</th><th>Maestro</th><th>Aforo</th><th>Tipo</th>{!readOnly && <th>Acciones</th>}</tr></thead><tbody>
+              {rooms.map((room) => <tr key={room.id}><td>{room.name}</td><td>{room.teacher}</td><td>{room.capacity}</td><td>{room.isRosetta ? <span className="reception-rosetta-badge">Rosetta</span> : 'Clases'}</td>{!readOnly && <td className="reception-row-actions"><button type="button" onClick={() => editRoom(room)}>Editar</button><button type="button" className="danger" onClick={() => setPendingRoomDelete(room)}>Eliminar</button></td>}</tr>)}
             </tbody></table></div>}
           </section>
-          <form className="reception-student-form" onSubmit={saveRoom}>
+          {!readOnly && <form className="reception-student-form" onSubmit={saveRoom}>
             <h2>{editingRoomId ? 'Editar salón' : 'Registrar salón'}</h2>
             <label htmlFor="room-name">Nombre<input id="room-name" value={roomForm.name} onChange={(event) => setRoomForm({ ...roomForm, name: event.target.value })} required /></label>
             <label htmlFor="room-teacher">Maestro<input id="room-teacher" maxLength="100" value={roomForm.teacher} onChange={(event) => setRoomForm({ ...roomForm, teacher: event.target.value })} required /></label>
@@ -410,8 +414,8 @@ export default function Reception() {
             <label className="reception-checkbox" htmlFor="room-rosetta"><input id="room-rosetta" type="checkbox" checked={roomForm.isRosetta} onChange={(event) => setRoomForm({ ...roomForm, isRosetta: event.target.checked })} /> Es el salón de Rosetta</label>
             <button type="submit" disabled={saving}>{saving ? 'Guardando...' : editingRoomId ? 'Guardar cambios' : 'Registrar salón'}</button>
             {editingRoomId && <button className="secondary" type="button" onClick={() => { setEditingRoomId(null); setRoomForm(emptyRoomForm) }}>Cancelar edición</button>}
-          </form>
-        </div> : tab === 'closures' ? <ClosedDaysPanel token={token} /> : null}
+          </form>}
+        </div> : tab === 'closures' ? <ClosedDaysPanel token={token} readOnly={readOnly} /> : null}
       </section>
 
       {formAlert && <div className="reception-dialog-backdrop"><section className="reception-dialog reception-dialog-alert" role="alertdialog" aria-modal="true" aria-labelledby="form-alert-heading" aria-describedby="form-alert-text" onKeyDown={(event) => { if (event.key === 'Escape') closeFormAlert() }}><h2 id="form-alert-heading"><span aria-hidden="true">⚠️</span> {formAlert.title}</h2><p id="form-alert-text">{formAlert.message}</p><div><button type="button" autoFocus onClick={closeFormAlert}>Entendido</button></div></section></div>}

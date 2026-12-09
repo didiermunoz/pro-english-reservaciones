@@ -97,7 +97,7 @@ export default function HomePage({ onNavigate }) {
     return toDateKey(date)
   }, [weekDates])
   const weekReservations = useMemo(() => reservations.filter((reservation) => (
-    ['Confirmada', 'Completada'].includes(reservation.status) && reservation.dateKey >= weekStartKey && reservation.dateKey < weekEndKey
+    ['Confirmada', 'Completada', 'No asistio'].includes(reservation.status) && reservation.dateKey >= weekStartKey && reservation.dateKey < weekEndKey
   )), [reservations, weekStartKey, weekEndKey])
   const bookedHours = weekReservations.filter((reservation) => countsWeekly(reservation.type)).reduce((total, reservation) => total + reservation.endHour - reservation.startHour, 0)
   const scheduledSlotIds = useMemo(() => new Set(weekReservations.flatMap((reservation) => (

@@ -60,12 +60,13 @@ export const Profile = () => {
   const activeReservations = reservations.filter((item) => item.status === 'Confirmada')
   const rosetta = currentStudent.rosetta || { plan: 'ninguno' }
   const weeklyHoursUsed = reservations
-    .filter((item) => ['Confirmada', 'Completada'].includes(item.status))
+    .filter((item) => ['Confirmada', 'Completada', 'No asistio'].includes(item.status))
     .filter((item) => item.type !== 'Rosetta' || rosetta.plan === 'ilimitado')
     .filter((item) => item.dateKey >= currentWeek.start && item.dateKey < currentWeek.end)
     .reduce((total, item) => total + item.endHour - item.startHour, 0)
   const upcomingClasses = groupReservations(activeReservations)
-  const pastClasses = reservations.filter((item) => item.status === 'Completada')
+  // Historial: clases a las que asistió y las que tenía reservadas pero faltó (esa hora cuenta como usada).
+  const pastClasses = reservations.filter((item) => ['Completada', 'No asistio'].includes(item.status))
   const weeklyPercent = weeklyLimit > 0 ? Math.min((weeklyHoursUsed / weeklyLimit) * 100, 100) : 0
 
   const saveProfile = async (event) => {
@@ -173,7 +174,7 @@ export const Profile = () => {
 
         <aside className="sidebar-content"><div className="side-card"><h3>Historial de clases</h3>
           {pastClasses.length === 0 ? <p className="stat-subtext">No hay clases completadas registradas.</p> : <ul className="history-simple-list">
-            {pastClasses.map((item) => <li key={item.id} className="history-simple-item"><strong>{item.lesson}</strong><small>{formatDate(item.dateKey)} · {formatHour(item.startHour)} - {formatHour(item.endHour)}</small></li>)}
+            {pastClasses.map((item) => <li key={item.id} className="history-simple-item"><strong>{item.lesson}{item.status === 'No asistio' && <span className="history-absent">No asistió</span>}</strong><small>{formatDate(item.dateKey)} · {formatHour(item.startHour)} - {formatHour(item.endHour)}</small></li>)}
           </ul>}
         </div></aside>
       </div>

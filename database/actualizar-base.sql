@@ -1,7 +1,7 @@
 -- ============================================================================
 -- ACTUALIZAR LA BASE DE DATOS A LA ÚLTIMA VERSIÓN
 -- Aplica todas las migraciones que falten (Rosetta, asignación por hora, tipo de
--- clase, días cerrados, salones inactivos). Se puede ejecutar las veces que sea:
+-- clase, días cerrados, salones inactivos, perfil monitor y estado "No asistió"). Se puede ejecutar las veces que sea:
 -- lo que ya existe no se toca ni se duplica.
 --
 -- Cómo usarlo en MySQL Workbench (con root):
@@ -94,6 +94,16 @@ BEGIN
         ALTER TABLE bloques_diarios_salon
             ADD COLUMN tipo_clase ENUM('Lesson', 'Chat', 'Club') NULL,
             ADD COLUMN numero_leccion INT NULL;
+    END IF;
+
+    -- Perfil monitor (solo lectura) para cuentas de recepción
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'recepcion' AND column_name = 'rol') THEN
+        ALTER TABLE recepcion ADD COLUMN rol ENUM('recepcion', 'monitor') NOT NULL DEFAULT 'recepcion';
+    END IF;
+
+    -- Estado de reserva "No asistió"
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'reservas' AND column_name = 'estado' AND column_type LIKE '%No asistio%') THEN
+        ALTER TABLE reservas MODIFY estado ENUM('Confirmada', 'Cancelada', 'Completada', 'No asistio') DEFAULT 'Confirmada';
     END IF;
 END$$
 DELIMITER ;

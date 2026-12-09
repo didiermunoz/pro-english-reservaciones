@@ -25,9 +25,11 @@ function ProtectedRoute({ children, role, allowPasswordChange = false }) {
   const { user, loadingSession } = useStudent()
   if (loadingSession && !user) return <main className="route-loading" aria-live="polite">Cargando sesión...</main>
   if (!user) return <Navigate to="/login" replace />
-  if (role && user.role !== role) {
+  // La cuenta "monitor" entra a recepción en modo solo lectura.
+  const allowed = !role || user.role === role || (role === 'reception' && user.role === 'monitor')
+  if (!allowed) {
     const message = role === 'reception' ? 'No tienes permisos de Recepción para acceder a este módulo.' : 'No tienes permisos para acceder a este módulo.'
-    return <main className="route-denied"><p role="alert">{message}</p><Link to={user.role === 'reception' ? '/recepcion' : '/home'}>Volver a mi panel</Link></main>
+    return <main className="route-denied"><p role="alert">{message}</p><Link to={['reception', 'monitor'].includes(user.role) ? '/recepcion' : '/home'}>Volver a mi panel</Link></main>
   }
   if (user.role === 'student' && user.mustChangePassword && !allowPasswordChange) return <Navigate to="/actualizar-password" replace />
   return children
@@ -38,7 +40,7 @@ function ReceptionTvRoute() {
   const [authorized, setAuthorized] = useState(() => Boolean(getStoredReceptionTvToken()))
   const authorize = useCallback(() => setAuthorized(true), [])
 
-  if (authorized || user?.role === 'reception') return <ReceptionTvView onTokenIssued={authorize} />
+  if (authorized || ['reception', 'monitor'].includes(user?.role)) return <ReceptionTvView onTokenIssued={authorize} />
   if (loadingSession && !user) return <main className="route-loading" aria-live="polite">Cargando sesión...</main>
   if (!user) return <Navigate to="/login" replace />
   return <main className="route-denied"><p role="alert">No tienes permisos de Recepción para acceder a este módulo.</p><Link to={user.role === 'reception' ? '/recepcion' : '/home'}>Volver a mi panel</Link></main>

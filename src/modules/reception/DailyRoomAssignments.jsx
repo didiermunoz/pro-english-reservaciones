@@ -50,6 +50,8 @@ function StudentChip({ student, selected, onToggle, onRemove, draggable }) {
 
 export default function DailyRoomAssignments() {
   const { token, user } = useStudent()
+  // Cuenta "monitor": ve la asignación pero no puede cambiarla.
+  const readOnly = user?.role === 'monitor'
   const [date, setDate] = useState(() => toDateKey(new Date()))
   const [hour, setHour] = useState(() => getDefaultHour(toDateKey(new Date())))
   const [rooms, setRooms] = useState([])
@@ -262,6 +264,7 @@ export default function DailyRoomAssignments() {
         </div>
       </header>
 
+      {readOnly && <p className="daily-notice is-success" role="status">Estás en modo <strong>solo consulta</strong>: puedes ver la asignación de cada hora, pero no hacer cambios.</p>}
       <div className="daily-toolbar">
         <label htmlFor="assignment-date">Fecha</label>
         <input id="assignment-date" type="date" value={date} onChange={(event) => changeDate(event.target.value)} />
@@ -279,16 +282,16 @@ export default function DailyRoomAssignments() {
         <section className="hourly-pool" aria-labelledby="hourly-pool-title">
           <div className="hourly-pool-heading">
             <h2 id="hourly-pool-title">Con clase a las {hourLabel(hour)} · sin salón <span className="hourly-count">{unassigned.length}</span></h2>
-            <div className="hourly-pool-actions">
+            {!readOnly && <div className="hourly-pool-actions">
               <button type="button" disabled={!unassigned.length} onClick={() => setSelectedIds(selectedIds.length === unassigned.length ? [] : unassigned.map((student) => student.id))}>
                 {selectedIds.length === unassigned.length && unassigned.length ? 'Quitar selección' : 'Seleccionar todos'}
               </button>
               {selectedIds.length > 0 && <span>{selectedIds.length} seleccionados</span>}
-            </div>
+            </div>}
           </div>
           {unassigned.length === 0
             ? <p className="hourly-pool-empty">{assignedCount ? 'Todos los alumnos de esta hora ya tienen salón.' : 'Nadie tiene clase reservada a esta hora.'}</p>
-            : <div className="hourly-chip-list">{unassigned.map((student) => <StudentChip key={student.id} student={student} draggable selected={selectedIds.includes(student.id)} onToggle={() => toggleSelected(student.id)} />)}</div>}
+            : <div className="hourly-chip-list">{unassigned.map((student) => <StudentChip key={student.id} student={student} draggable={!readOnly} selected={selectedIds.includes(student.id)} onToggle={readOnly ? undefined : () => toggleSelected(student.id)} />)}</div>}
         </section>
 
         {rooms.length === 0 ? <p className="daily-empty">No hay salones registrados. Regístralos en Recepción → Salones.</p> : (
@@ -300,34 +303,34 @@ export default function DailyRoomAssignments() {
                   key={room.id}
                   className={`hourly-room${dropTarget === room.id ? ' is-drop-target' : ''}${full ? ' is-full' : ''}`}
                   aria-labelledby={`room-${room.id}-title`}
-                  onDragOver={(event) => { event.preventDefault(); setDropTarget(room.id) }}
+                  onDragOver={(event) => { if (readOnly) return; event.preventDefault(); setDropTarget(room.id) }}
                   onDragLeave={() => setDropTarget((current) => current === room.id ? null : current)}
-                  onDrop={(event) => handleDrop(event, room.id)}
+                  onDrop={(event) => { if (!readOnly) handleDrop(event, room.id) }}
                 >
                   <header className="hourly-room-heading">
                     <h2 id={`room-${room.id}-title`}>{room.name}</h2>
                     <span className={`hourly-capacity${full ? ' is-full' : ''}`}>{room.students.length}/{room.capacity}</span>
                   </header>
                   <div className="hourly-room-fields">
-                    <label>Maestro (para todo este día)<input maxLength="100" value={room.teacher} onChange={(event) => updateRoom(room.id, { teacher: event.target.value })} placeholder="Nombre del maestro" /></label>
+                    <label>Maestro (para todo este día)<input maxLength="100" disabled={readOnly} value={room.teacher} onChange={(event) => updateRoom(room.id, { teacher: event.target.value })} placeholder="Nombre del maestro" /></label>
                     <div className="hourly-class-fields">
                       <label>Clase
-                        <select value={room.classType || ''} onChange={(event) => updateRoom(room.id, { classType: event.target.value || null, lessonNumber: event.target.value === 'Lesson' ? room.lessonNumber : null })}>
+                        <select disabled={readOnly} value={room.classType || ''} onChange={(event) => updateRoom(room.id, { classType: event.target.value || null, lessonNumber: event.target.value === 'Lesson' ? room.lessonNumber : null })}>
                           <option value="">Sin definir</option>
                           {CLASS_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
                         </select>
                       </label>
                       {room.classType === 'Lesson' && <label>Número de lesson
-                        <input type="number" inputMode="numeric" min="1" max="999" step="1" required value={room.lessonNumber ?? ''} onChange={(event) => updateRoom(room.id, { lessonNumber: event.target.value === '' ? null : event.target.value })} placeholder="Ej. 12" aria-label={`Número de lesson en ${room.name}`} />
+                        <input type="number" inputMode="numeric" min="1" max="999" step="1" required disabled={readOnly} value={room.lessonNumber ?? ''} onChange={(event) => updateRoom(room.id, { lessonNumber: event.target.value === '' ? null : event.target.value })} placeholder="Ej. 12" aria-label={`Número de lesson en ${room.name}`} />
                       </label>}
                     </div>
                   </div>
                   <div className="hourly-chip-list hourly-room-students">
-                    {room.students.length ? room.students.map((student) => <StudentChip key={student.id} student={student} draggable onRemove={() => removeStudent(room.id, student)} />) : <span className="hourly-room-empty">Sin alumnos</span>}
+                    {room.students.length ? room.students.map((student) => <StudentChip key={student.id} student={student} draggable={!readOnly} onRemove={readOnly ? undefined : () => removeStudent(room.id, student)} />) : <span className="hourly-room-empty">Sin alumnos</span>}
                   </div>
-                  <button type="button" className="hourly-place-button" disabled={!selectedIds.length || full} onClick={() => placeStudents(room.id, selectedIds)}>
+                  {!readOnly && <button type="button" className="hourly-place-button" disabled={!selectedIds.length || full} onClick={() => placeStudents(room.id, selectedIds)}>
                     {full ? 'Salón lleno' : selectedIds.length ? `Colocar aquí (${selectedIds.length})` : 'Selecciona matrículas arriba'}
-                  </button>
+                  </button>}
                 </section>
               )
             })}
@@ -342,10 +345,10 @@ export default function DailyRoomAssignments() {
           </section>
         ))}
 
-        <div className="daily-save-row">
+        {!readOnly && <div className="daily-save-row">
           <span>{dirty ? 'Tienes cambios sin guardar.' : `Asignación de las ${hourLabel(hour)} sin cambios pendientes.`}</span>
           <button className="daily-save-button" type="button" onClick={saveHour} disabled={saving || !dirty}>{saving ? 'Guardando...' : `Guardar asignación de las ${hourLabel(hour)}`}</button>
-        </div>
+        </div>}
       </>}
       {pendingDiscard && <div className="hourly-dialog-backdrop"><section className="hourly-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-heading" aria-describedby="discard-text" onKeyDown={(event) => { if (event.key === 'Escape') setPendingDiscard(null) }}>
         <h2 id="discard-heading"><span aria-hidden="true">⚠️</span> Tienes cambios sin guardar</h2>

@@ -37,7 +37,7 @@ export default function LoginPage() {
         navigate('/actualizar-password', { replace: true })
         return
       }
-      navigate(payload.user.role === 'reception' ? '/recepcion' : '/home', { replace: true })
+      navigate(['reception', 'monitor'].includes(payload.user.role) ? '/recepcion' : '/home', { replace: true })
     } catch (loginError) {
       setError(loginError.message)
     } finally {

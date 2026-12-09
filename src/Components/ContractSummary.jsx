@@ -30,6 +30,7 @@ export default function ContractSummary({ student }) {
         {expanded && (contract ? (
             <dl>
               <div><dt>Vigencia del curso</dt><dd>{formatContractDate(contract.startDate)} – {formatContractDate(contract.endDate)}</dd></div>
+              {contract.extension && <div><dt>Extensión</dt><dd>+{contract.extension.totalMonths} {contract.extension.totalMonths === 1 ? 'mes' : 'meses'}</dd></div>}
               <div><dt>Modalidad</dt><dd>{formatModality(contract.modality)}</dd></div>
               <div><dt>Matrícula</dt><dd>{student?.matricula || 'No disponible'}</dd></div>
               <div><dt>Nivel</dt><dd>{level ? `${student.level} · ${level.name}` : 'Sin asignar'}</dd></div>

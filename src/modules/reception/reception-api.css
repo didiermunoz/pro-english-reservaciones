@@ -348,6 +348,15 @@ body:has(.reception-workspace) {
 .reception-expiry-badge[data-status="expired"] { border-color: #fca5a5; color: #b91c1c; background: #fee2e2; }
 .reception-expiry-badge[data-status="soon"] { border-color: #fcd34d; color: #b45309; background: #fef3c7; }
 .reception-expiry-badge[data-status="ok"] { border-color: #86efac; color: #166534; background: #dcfce7; }
+.reception-expiry-badge.reception-extension-badge { margin-left: .3rem; border-color: #c4b5fd; color: #5b21b6; background: #ede9fe; }
+/* Extensión de contrato (formulario de edición) */
+.reception-extension-box { display: grid; gap: .45rem; padding: .75rem; border: 1px dashed #c4b5fd; border-radius: 10px; background: #f5f3ff; }
+.reception-extension-box p { margin: 0; }
+.reception-extension-title { font-weight: 700; color: #5b21b6; }
+.reception-extension-help { font-size: .82rem; color: #4b5563; }
+.reception-extension-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; }
+.reception-extension-row label { flex: 1 1 140px; }
+.reception-extension-row button { flex: 0 0 auto; }
 /* Entre 901px y 1399px la tabla no cabe junto al formulario: el formulario pasa debajo para que las acciones no queden ocultas. */
 @media (min-width: 901px) and (max-width: 1399px) {
   .reception-workspace .reception-management-grid { grid-template-columns: minmax(0, 1fr); }

@@ -1,7 +1,7 @@
 -- ============================================================================
 -- ACTUALIZAR LA BASE DE DATOS A LA ÚLTIMA VERSIÓN
 -- Aplica todas las migraciones que falten (Rosetta, asignación por hora, tipo de
--- clase, días cerrados, salones inactivos, perfil monitor y estado "No asistió"). Se puede ejecutar las veces que sea:
+-- clase, días cerrados, salones inactivos, perfil monitor, estado "No asistió" y extensiones de contrato). Se puede ejecutar las veces que sea:
 -- lo que ya existe no se toca ni se duplica.
 --
 -- Cómo usarlo en MySQL Workbench (con root):
@@ -53,6 +53,20 @@ CREATE TABLE IF NOT EXISTS dias_cerrados (
     hora_cierre TINYINT NULL,
     motivo VARCHAR(120) NOT NULL DEFAULT '',
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Historial de extensiones de contrato (para diferenciarlas de una renovación normal)
+CREATE TABLE IF NOT EXISTS extensiones_contrato (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    contrato_id INT NOT NULL,
+    meses INT NOT NULL,
+    fecha_fin_anterior DATE NOT NULL,
+    fecha_fin_nueva DATE NOT NULL,
+    recepcion_id INT NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_extensiones_contrato (contrato_id),
+    CONSTRAINT fk_extension_contrato FOREIGN KEY (contrato_id)
+        REFERENCES contratos(id) ON DELETE CASCADE
 );
 
 DROP PROCEDURE IF EXISTS pro_english_actualizar;

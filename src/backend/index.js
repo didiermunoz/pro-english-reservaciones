@@ -182,6 +182,9 @@ async function requireStudentReady(req, res, next) {
 
 // Estados que cuentan como hora usada: reservada, asistió o no asistió (la hora no se devuelve si el alumno falta).
 const USED_STATUSES_SQL = "('Confirmada', 'Completada', 'No asistio')"
+const EXTENSION_SQL = `(SELECT COUNT(*) FROM extensiones_contrato x WHERE x.contrato_id = c.id) AS num_extensiones,
+      (SELECT COALESCE(SUM(x.meses), 0) FROM extensiones_contrato x WHERE x.contrato_id = c.id) AS meses_extension,
+      (SELECT DATE_FORMAT(MAX(x.creado_en), '%Y-%m-%d') FROM extensiones_contrato x WHERE x.contrato_id = c.id) AS ultima_extension`
 const RESERVATION_STATUSES = ['Confirmada', 'Cancelada', 'Completada', 'No asistio']
 const ROSETTA_USED_SQL = `(SELECT COUNT(*) FROM reservas rr WHERE rr.estudiante_id = e.id AND rr.tipo = 'Rosetta' AND rr.estado IN ${USED_STATUSES_SQL})`
 function serializeRosetta(row) {
@@ -194,7 +197,7 @@ async function getStudent(userId) {
   const [rows] = await pool.query(
     `SELECT e.id, e.matricula, e.nombre_completo, e.nivel, e.debe_cambiar_password,
       e.rosetta_plan, e.rosetta_horas_total, ${ROSETTA_USED_SQL} AS rosetta_usadas,
-      c.horas_semanales, c.modalidad, c.fecha_inicio, c.fecha_fin, c.activo
+      c.horas_semanales, c.modalidad, c.fecha_inicio, c.fecha_fin, c.activo, ${EXTENSION_SQL}
      FROM estudiantes e
      LEFT JOIN contratos c ON c.estudiante_id = e.id AND c.activo = TRUE
      WHERE e.id = ? ORDER BY c.id DESC LIMIT 1`,
@@ -218,6 +221,9 @@ function serializeStudent(row) {
       startDate: row.fecha_inicio,
       endDate: row.fecha_fin,
       active: Boolean(row.activo),
+      extension: Number(row.num_extensiones || 0) > 0
+        ? { count: Number(row.num_extensiones), totalMonths: Number(row.meses_extension), lastDate: row.ultima_extension }
+        : null,
     },
   }
 }
@@ -311,7 +317,7 @@ async function ensureDemoSetup(studentId) {
 // Verifica que la base de datos tenga todas las migraciones. Si falta algo, lo dice claro en la terminal y en /api/health.
 const REQUIRED_SCHEMA = [
   ['estudiantes', 'rosetta_plan'], ['salones', 'es_rosetta'], ['salones', 'activo'], ['reservas', 'tipo'],
-  ['bloques_diarios_salon', 'tipo_clase'], ['alumnos_bloque_diario', 'bloque_id'], ['dias_cerrados', 'fecha'], ['recepcion', 'rol'],
+  ['bloques_diarios_salon', 'tipo_clase'], ['alumnos_bloque_diario', 'bloque_id'], ['dias_cerrados', 'fecha'], ['recepcion', 'rol'], ['extensiones_contrato', 'meses'],
 ]
 async function getMissingSchema() {
   const [rows] = await pool.query('SELECT table_name AS tableName, column_name AS columnName FROM information_schema.columns WHERE table_schema = DATABASE()')
@@ -637,7 +643,7 @@ app.get('/api/reception/students', authenticate, requireAnyRole(['reception', 'm
   const [rows] = await pool.query(
     `SELECT e.id, e.matricula, e.nombre_completo, e.nivel, e.debe_cambiar_password,
       e.rosetta_plan, e.rosetta_horas_total, ${ROSETTA_USED_SQL} AS rosetta_usadas,
-      c.horas_semanales, c.modalidad, c.fecha_inicio, c.fecha_fin, c.activo,
+      c.horas_semanales, c.modalidad, c.fecha_inicio, c.fecha_fin, c.activo, ${EXTENSION_SQL},
       COUNT(CASE WHEN r.estado = 'Confirmada' THEN 1 END) AS active_reservations
      FROM estudiantes e
      LEFT JOIN contratos c ON c.estudiante_id = e.id AND c.activo = TRUE
@@ -1073,6 +1079,49 @@ app.post('/api/reception/students/:id/reset-password', sensitiveLimiter, authent
   )
   if (!result.affectedRows) return sendError(res, 404, 'Estudiante no encontrado.', 'STUDENT_NOT_FOUND')
   res.json({ temporaryPassword })
+}))
+
+app.post('/api/reception/students/:id/contract-extension', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+  const studentId = Number(req.params.id)
+  const months = Number(req.body?.months)
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    return res.status(400).json({ message: 'Estudiante inválido.' })
+  }
+  if (!Number.isInteger(months) || months < 1 || months > 36) {
+    return res.status(400).json({ message: 'Indica cuántos meses se extiende el contrato (de 1 a 36).' })
+  }
+
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [[contract]] = await connection.query(
+      `SELECT id, DATE_FORMAT(fecha_fin, '%Y-%m-%d') AS endDate,
+        DATE_FORMAT(DATE_ADD(fecha_fin, INTERVAL ? MONTH), '%Y-%m-%d') AS newEndDate
+       FROM contratos WHERE estudiante_id = ? AND activo = TRUE ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+      [months, studentId],
+    )
+    if (!contract) {
+      await connection.rollback()
+      return res.status(409).json({ message: 'Este estudiante no tiene un contrato activo para extender.' })
+    }
+    await connection.query('UPDATE contratos SET fecha_fin = ? WHERE id = ?', [contract.newEndDate, contract.id])
+    await connection.query(
+      `INSERT INTO extensiones_contrato (contrato_id, meses, fecha_fin_anterior, fecha_fin_nueva, recepcion_id)
+       VALUES (?, ?, ?, ?, ?)`,
+      [contract.id, months, contract.endDate, contract.newEndDate, req.auth.userId ?? null],
+    )
+    await connection.commit()
+    const student = await getStudent(studentId)
+    res.status(201).json({
+      message: `Contrato extendido ${months} ${months === 1 ? 'mes' : 'meses'}: vencía el ${formatLongDate(contract.endDate)} y ahora vence el ${formatLongDate(contract.newEndDate)}.`,
+      student: student ? serializeStudent(student) : null,
+    })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }))
 
 app.patch('/api/reception/students/:id', authenticate, requireRole('reception'), asyncRoute(async (req, res) => {

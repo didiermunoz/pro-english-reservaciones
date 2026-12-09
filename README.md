@@ -62,6 +62,10 @@ INSERT INTO recepcion (nombre, usuario, password, rol) VALUES ('Monitor', 'monit
 
 En Reservas, cada reserva puede marcarse como *Pendiente*, *Asistió*, *No asistió* o *Cancelada*. «No asistió» cuenta como hora usada (no se le devuelve al alumno) y aparece en su historial.
 
+## Extensión de contrato
+
+En Recepción > Estudiantes > Editar, la sección «Extender contrato» suma meses a la fecha de vencimiento y lo registra en la tabla `extensiones_contrato`, para distinguir una extensión de una renovación normal (cambiar la fecha a mano). La lista de estudiantes muestra «Extendido +N m» y el alumno ve la extensión en su resumen de contrato. Requiere ejecutar `database/actualizar-base.sql`.
+
 ## Días cerrados
 En **Recepción → Días cerrados** se marca un día como *Cerrado todo el día* (festivo) o *Cierra más temprano* (con la hora a la que terminan las clases). Ese día los alumnos no pueden reservar (o solo hasta esa hora), la asignación de salones solo ofrece las horas abiertas y la pantalla TV avisa que la academia está cerrada. Si ya había reservas en ese horario, recepción debe confirmar y se cancelan.
 Al eliminar un salón que tiene historial de reservas, el salón se oculta (deja de aparecer y de recibir alumnos) y el historial se conserva.

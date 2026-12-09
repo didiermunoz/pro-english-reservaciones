@@ -23,6 +23,17 @@ const formatRosetta = (rosetta) => {
   return 'No'
 }
 
+// Suma meses a una fecha AAAA-MM-DD igual que MySQL (31 ene + 1 mes = 28/29 feb).
+const addMonthsToDateKey = (dateKey, months) => {
+  const [year, month, day] = dateKey.split('-').map(Number)
+  const target = new Date(Date.UTC(year, month - 1 + months, 1))
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
+  target.setUTCDate(Math.min(day, lastDay))
+  return target.toISOString().slice(0, 10)
+}
+
+const formatShortDate = (dateKey) => (dateKey ? new Date(`${dateKey}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '')
+
 export default function Reception() {
   const navigate = useNavigate()
   const { token, user, logout } = useStudent()
@@ -51,6 +62,9 @@ export default function Reception() {
   const [roomForm, setRoomForm] = useState(emptyRoomForm)
   const [editingRoomId, setEditingRoomId] = useState(null)
   const [pendingRoomDelete, setPendingRoomDelete] = useState(null)
+  // Extensión de contrato: meses a extender y confirmación dentro de la página.
+  const [extensionMonths, setExtensionMonths] = useState('')
+  const [pendingExtension, setPendingExtension] = useState(null)
 
   const loadStudents = useCallback(async () => {
     const result = await api.receptionStudents(token)
@@ -144,11 +158,13 @@ export default function Reception() {
     })
     setNotice('')
     setTemporaryPassword('')
+    setExtensionMonths('')
   }
 
   const resetForm = () => {
     setEditingId(null)
     setForm(emptyForm)
+    setExtensionMonths('')
   }
 
   const submitStudent = async (event) => {
@@ -218,6 +234,39 @@ export default function Reception() {
       setNotice('Estudiante eliminado.')
       await Promise.all([loadStudents(), loadReservations()])
     } catch (error) {
+      setNotice(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const editingStudent = editingId ? students.find((student) => student.id === editingId) : null
+
+  const askContractExtension = () => {
+    const months = Number(extensionMonths)
+    if (!editingStudent?.contract?.endDate) return
+    if (!Number.isInteger(months) || months < 1 || months > 36) {
+      setNotice('Indica cuántos meses se extiende el contrato (de 1 a 36).')
+      return
+    }
+    setNotice('')
+    setPendingExtension({ student: editingStudent, months, endDate: editingStudent.contract.endDate, newEndDate: addMonthsToDateKey(editingStudent.contract.endDate, months) })
+  }
+
+  const extendContract = async () => {
+    if (!pendingExtension) return
+    setSaving(true)
+    setNotice('')
+    setTemporaryPassword('')
+    try {
+      const result = await api.extendContract(token, pendingExtension.student.id, pendingExtension.months)
+      setPendingExtension(null)
+      setExtensionMonths('')
+      if (result.student?.contract?.endDate) setForm((current) => ({ ...current, contractEnd: result.student.contract.endDate }))
+      setNotice(result.message)
+      await loadStudents()
+    } catch (error) {
+      setPendingExtension(null)
       setNotice(error.message)
     } finally {
       setSaving(false)
@@ -355,7 +404,7 @@ export default function Reception() {
                 <td>{student.contract?.endDate ? (() => {
                   const expiry = getContractExpiry(student.contract.endDate)
                   const statusText = expiry.status === 'expired' ? `Vencido hace ${Math.abs(expiry.days)} d` : expiry.status === 'soon' ? expiry.days === 0 ? 'Vence hoy' : `Vence en ${expiry.days} d` : 'Vigente'
-                  return <>{new Date(`${student.contract.endDate}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })} <span className="reception-expiry-badge" data-status={expiry.status}>{statusText}</span></>
+                  return <>{new Date(`${student.contract.endDate}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })} <span className="reception-expiry-badge" data-status={expiry.status}>{statusText}</span>{student.contract.extension && <span className="reception-expiry-badge reception-extension-badge" title={`${student.contract.extension.count === 1 ? '1 extensión' : `${student.contract.extension.count} extensiones`}; la última el ${formatShortDate(student.contract.extension.lastDate)}`}>Extendido +{student.contract.extension.totalMonths} m</span>}</>
                 })() : '—'}</td>
                 <td>{formatRosetta(student.rosetta)}</td>
                 <td>{student.activeReservations}</td>
@@ -378,6 +427,14 @@ export default function Reception() {
                 <label htmlFor="student-rosetta-plan">Rosetta<select id="student-rosetta-plan" value={form.rosettaPlan} onChange={(event) => setForm({ ...form, rosettaPlan: event.target.value })}>{Object.entries(ROSETTA_PLAN_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 {form.rosettaPlan === 'paquete' && <label htmlFor="student-rosetta-hours">Horas totales de Rosetta<input id="student-rosetta-hours" type="number" min="0" step="1" value={form.rosettaTotalHours} onChange={(event) => setForm({ ...form, rosettaTotalHours: event.target.value })} required /></label>}
               </>}
+            {editingStudent?.contract?.endDate && <div className="reception-extension-box">
+              <p className="reception-extension-title">Extender contrato</p>
+              <p className="reception-extension-help">Usa esta opción cuando no es una renovación normal: queda registrado como extensión. Vence el {formatShortDate(editingStudent.contract.endDate)}{editingStudent.contract.extension ? ` (ya extendido +${editingStudent.contract.extension.totalMonths} m)` : ''}.</p>
+              <div className="reception-extension-row">
+                <label htmlFor="student-extension-months">Meses a extender<input id="student-extension-months" type="number" min="1" max="36" step="1" inputMode="numeric" placeholder="Ej. 2" value={extensionMonths} onChange={(event) => setExtensionMonths(event.target.value)} /></label>
+                <button type="button" className="secondary" disabled={saving || !extensionMonths} onClick={askContractExtension}>Extender</button>
+              </div>
+            </div>}
             {!editingId && <p>Se generará una contraseña temporal segura; se mostrará una sola vez al guardar.</p>}
             <button type="submit" disabled={saving}>{saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Registrar estudiante'}</button>
             {editingId && <button className="secondary" type="button" onClick={resetForm}>Cancelar edición</button>}
@@ -421,6 +478,7 @@ export default function Reception() {
       {formAlert && <div className="reception-dialog-backdrop"><section className="reception-dialog reception-dialog-alert" role="alertdialog" aria-modal="true" aria-labelledby="form-alert-heading" aria-describedby="form-alert-text" onKeyDown={(event) => { if (event.key === 'Escape') closeFormAlert() }}><h2 id="form-alert-heading"><span aria-hidden="true">⚠️</span> {formAlert.title}</h2><p id="form-alert-text">{formAlert.message}</p><div><button type="button" autoFocus onClick={closeFormAlert}>Entendido</button></div></section></div>}
       {pendingDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-heading"><h2 id="delete-heading">Eliminar estudiante</h2><p>Se eliminará a {pendingDelete.name} y sus reservas asociadas.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteStudent}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingDelete(null)}>Cancelar</button></div></section></div>}
       {pendingPasswordReset && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-password-heading"><h2 id="reset-password-heading">Restablecer contraseña</h2><p>Se generará una contraseña temporal nueva para {pendingPasswordReset.name}. La contraseña actual dejará de funcionar.</p><div><button type="button" disabled={saving} onClick={resetStudentPassword}>{saving ? 'Restableciendo...' : 'Restablecer contraseña'}</button><button type="button" disabled={saving} onClick={() => setPendingPasswordReset(null)}>Cancelar</button></div></section></div>}
+      {pendingExtension && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="extension-heading" onKeyDown={(event) => { if (event.key === 'Escape' && !saving) setPendingExtension(null) }}><h2 id="extension-heading">Extender contrato</h2><p>Se extenderá el contrato de {pendingExtension.student.name} ({pendingExtension.student.matricula}) <strong>{pendingExtension.months} {pendingExtension.months === 1 ? 'mes' : 'meses'}</strong>: vence el {formatShortDate(pendingExtension.endDate)} y pasará a vencer el <strong>{formatShortDate(pendingExtension.newEndDate)}</strong>. Quedará marcado como extensión.</p><div><button type="button" autoFocus disabled={saving} onClick={extendContract}>{saving ? 'Extendiendo...' : 'Sí, extender'}</button><button type="button" disabled={saving} onClick={() => setPendingExtension(null)}>Cancelar</button></div></section></div>}
       {pendingRoomDelete && <div className="reception-dialog-backdrop"><section className="reception-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-room-heading"><h2 id="delete-room-heading">Eliminar salón</h2><p>¿Eliminar {pendingRoomDelete.name}? Si tiene reservas anteriores, se conserva su historial y el salón deja de aparecer.</p><div><button type="button" className="danger" disabled={saving} onClick={deleteRoom}>{saving ? 'Eliminando...' : 'Eliminar'}</button><button type="button" onClick={() => setPendingRoomDelete(null)}>Cancelar</button></div></section></div>}
     </main>
   )

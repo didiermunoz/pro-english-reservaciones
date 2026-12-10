@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs'
 import cors from 'cors'
 import express from 'express'
 import jwt from 'jsonwebtoken'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { pool } from './db.js'
 import { getClassHours } from './schedule.js'
 
@@ -64,13 +64,30 @@ const ROSETTA_PLANS = ['ilimitado', 'paquete', 'ninguno']
 const DEFAULT_ROSETTA_HOURS = 24
 // Rosetta de los estudiantes con plan 'ilimitado' se descuenta de sus horas semanales; con 'paquete' usa su propio contador.
 const rosettaCountsWeekly = (plan) => plan === 'ilimitado'
+// Login: los intentos fallidos se cuentan POR CUENTA (IP + matrícula/usuario), no por red. Así, en la academia,
+// donde todas las computadoras y celulares comparten la misma IP, quien se equivoca solo bloquea su propia cuenta.
+const loginAccountKey = (req) => {
+  const account = typeof req.body?.matricula === 'string' ? req.body.matricula.trim().toLowerCase().slice(0, 64) : ''
+  const role = req.body?.role === 'reception' ? 'reception' : 'student'
+  return `${ipKeyGenerator(req.ip)}|${role}|${account}`
+}
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: Number(process.env.LOGIN_ACCOUNT_MAX) || 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: loginAccountKey,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Demasiados intentos fallidos con esta cuenta. Inténtalo de nuevo en 15 minutos.', code: 'RATE_LIMIT_EXCEEDED' },
+})
+// Tope amplio por red (IP) para frenar a quien prueba muchas cuentas distintas.
+const loginNetworkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.LOGIN_NETWORK_MAX) || 300,
   skipSuccessfulRequests: true,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  message: { message: 'Demasiados intentos de inicio de sesión. Inténtalo de nuevo en 15 minutos.', code: 'RATE_LIMIT_EXCEEDED' },
+  message: { message: 'Demasiados intentos de inicio de sesión desde esta red. Inténtalo de nuevo en 15 minutos.', code: 'RATE_LIMIT_EXCEEDED' },
 })
 
 const limitMessage = (message) => ({ message, code: 'RATE_LIMIT_EXCEEDED' })
@@ -83,9 +100,12 @@ const apiLimiter = rateLimit({
   message: limitMessage('Demasiadas solicitudes. Espera unos minutos e inténtalo de nuevo.'),
 })
 // Acciones sensibles o que escriben en la base: más estrictas.
+// Se aplica después de authenticate y cuenta por usuario, para que los alumnos que cambian su contraseña
+// desde el wifi de la academia no se bloqueen entre sí.
 const sensitiveLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
+  keyGenerator: (req) => (req.auth ? `${req.auth.role}:${req.auth.userId}` : ipKeyGenerator(req.ip)),
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: limitMessage('Demasiados intentos. Inténtalo de nuevo en 15 minutos.'),
@@ -346,7 +366,7 @@ app.get('/api/health', asyncRoute(async (_req, res) => {
   })
 }))
 
-app.post('/api/auth/login', loginLimiter, asyncRoute(async (req, res) => {
+app.post('/api/auth/login', loginNetworkLimiter, loginLimiter, asyncRoute(async (req, res) => {
   const { matricula, password, role = 'student' } = req.body
   if (typeof matricula !== 'string' || !matricula.trim() || typeof password !== 'string' || !password) return sendError(res, 400, 'Campos obligatorios incompletos.', 'REQUIRED_FIELDS')
   if (!['student', 'reception'].includes(role)) return sendError(res, 400, 'Tipo de acceso inválido.', 'INVALID_ROLE')
@@ -384,7 +404,7 @@ app.get('/api/auth/me', authenticate, asyncRoute(async (req, res) => {
   return res.json({ user: serializeStudent(student), reservations: await getStudentReservations(student.id) })
 }))
 
-app.post('/api/auth/change-password', sensitiveLimiter, authenticate, requireRole('student'), asyncRoute(async (req, res) => {
+app.post('/api/auth/change-password', authenticate, sensitiveLimiter, requireRole('student'), asyncRoute(async (req, res) => {
   const password = String(req.body.password || '')
   const invalid = passwordError(password)
   if (invalid) return sendError(res, 400, invalid, 'INVALID_PASSWORD')
@@ -1070,7 +1090,7 @@ app.post('/api/reception/students', authenticate, requireRole('reception'), asyn
   res.status(201).json({ student: serializeStudent(student), temporaryPassword })
 }))
 
-app.post('/api/reception/students/:id/reset-password', sensitiveLimiter, authenticate, requireRole('reception'), asyncRoute(async (req, res) => {
+app.post('/api/reception/students/:id/reset-password', authenticate, sensitiveLimiter, requireRole('reception'), asyncRoute(async (req, res) => {
   const temporaryPassword = randomBytes(9).toString('base64url')
   const password = await bcrypt.hash(temporaryPassword, bcryptRounds)
   const [result] = await pool.query(

@@ -84,7 +84,7 @@ Aplica una vez, en orden, `database/migration-asignacion-por-hora.sql` y `databa
 - **Producción:** define `NODE_ENV=production`. La API no arranca si `JWT_SECRET` falta, es el valor de ejemplo o tiene menos de 32 caracteres.
 - **Base de datos:** crea un usuario con permisos mínimos con `database/app-user.sql` (solo `SELECT, INSERT, UPDATE, DELETE`) y úsalo en `DB_USER`. Las migraciones se ejecutan con un usuario administrador.
 - **Sesiones:** los tokens incluyen una huella de la contraseña; al cambiarla o restablecerla desde Recepción, las sesiones anteriores dejan de ser válidas.
-- **Límites de peticiones:** login (10 intentos fallidos / 15 min), cambio y restablecimiento de contraseña (10 / 15 min), escrituras (`RATE_LIMIT_WRITE_MAX`, 300 / 15 min) y general (`RATE_LIMIT_MAX`, 1000 / 5 min) por IP. Detrás de un proxy configura `TRUST_PROXY=1` para que se use la IP real.
+- **Límites de peticiones:** login (10 intentos fallidos por cuenta / 15 min, `LOGIN_ACCOUNT_MAX`, y 300 fallidos por red / 15 min, `LOGIN_NETWORK_MAX`; así un error en el wifi de la academia no bloquea a las demás computadoras), cambio y restablecimiento de contraseña (10 / 15 min por usuario), escrituras (`RATE_LIMIT_WRITE_MAX`, 300 / 15 min) y general (`RATE_LIMIT_MAX`, 1000 / 5 min) por IP. Detrás de un proxy configura `TRUST_PROXY=1` para que se use la IP real.
 - **Nunca subas `.env`** al repositorio.
 
 ## API
